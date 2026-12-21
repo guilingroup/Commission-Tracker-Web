@@ -32,6 +32,7 @@ DEFAULT_URLS = {
     "hist": "https://guilingroup.app.box.com/folder/449716429232",
     "notes": "https://guilingroup.app.box.com/folder/449723997078",
 }
+RETIRED_LINKS = {"4eb2114fb795d18a", "ad182c0b113f6e36", "28513bc02ca160ad", "51177b7eb79e0fb4"}
 LOCK = threading.RLock()
 IN_BROWSER = sys.platform == "emscripten"          # running inside the web page (stlite / Pyodide): no threads, no sockets - Box is reached with XMLHttpRequest
 
@@ -53,6 +54,11 @@ def cred_path() -> Path:
     return Path(os.environ.get("CT_BOX_CRED") or (Path.home() / ".commission_tracker_box.json"))
 
 
+def _retired(url: str) -> bool:
+    token = url.split("/s/", 1)[1].split("?")[0].strip("/ ") if "/s/" in url else ""
+    return hashlib.sha256(token.encode()).hexdigest()[:16] in RETIRED_LINKS
+
+
 def load() -> dict:
     try:
         d = json.loads(cred_path().read_text(encoding="utf-8")) if cred_path().exists() else {}
@@ -64,7 +70,7 @@ def load() -> dict:
         d["redirect"] = os.environ["CT_REDIRECT"]
     if os.environ.get("CT_CLIENT_SECRET"):             # web page: the secret typed into the page, kept in this browser only
         d["client_secret"] = os.environ["CT_CLIENT_SECRET"]
-    d["urls"] = {**DEFAULT_URLS, **(d.get("urls") or {})}
+    d["urls"] = {**DEFAULT_URLS, **{k: v for k, v in (d.get("urls") or {}).items() if v and not _retired(v)}}
     d.setdefault("ids", {})
     d.setdefault("mirror", {})
     return d

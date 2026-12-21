@@ -398,7 +398,7 @@ def _box_section():
             st.error(str(e))
     sb1, sb2 = st.columns([1.6, 1.6])
     sb1.button("Browse settings folder…", key="brd_box_set", on_click=_browse_dir, args=("box_set",))
-    sb2.link_button("Open settings folder on Box", S.get("box_settings_url") or c.SETTINGS_URL)
+    sb2.link_button("Open settings folder on Box", boxapi.load()["urls"]["settings"])
     if c.box_settings_file():
         st.caption(f"In use: {c.box_settings_file()}")
         if st.button("Stop using Box for settings", key="box_set_off"):
@@ -425,13 +425,13 @@ def _box_section():
             st.error(str(e))
     nb1, nb2 = st.columns([1.6, 1.6])
     nb1.button("Browse notes folder…", key="brd_box_notes", on_click=_browse_dir, args=("box_notes",))
-    nb2.link_button("Open notes folder on Box", S.get("box_notes_url") or c.SETTINGS_URL)
+    nb2.link_button("Open notes folder on Box", boxapi.load()["urls"]["notes"])
     st.caption(f"In use: {c.notes_path(data_dir, S)}")
     st.divider()
     bx1, bx2, bx3 = st.columns([1.6, 1.6, 1.6])
     bx1.button("Find my Box folders", key="box_find", on_click=_find_box, help="Looks for the Box Drive folders on this computer.")
-    bx2.link_button("Open Box data folder", S.get("box_data_url") or "https://app.box.com", help="Opens the Box web page (sign in there if asked).")
-    bx3.link_button("Open Box history folder", S.get("box_hist_url") or "https://app.box.com")
+    bx2.link_button("Open Box data folder", boxapi.load()["urls"]["data"], help="Opens the Box web page (sign in there if asked).")
+    bx3.link_button("Open Box history folder", boxapi.load()["urls"]["hist"])
     if st.session_state.get("box_found") == {}:
         st.info("No Box Drive folder was found on this computer. Paste the folder path, or install Box Drive and sign in.")
     d_ = S.get("box_data_dir", "")
@@ -536,7 +536,7 @@ if _errs or _hs_now.get("status") == "error":
         for _m in list(_errs.values()) + ([_hs_now["msg"]] if _hs_now.get("status") == "error" else []):
             st.warning(_m)
         e1, e2, e3 = st.columns([1.6, 1.6, 4])
-        e1.link_button("Open Box in the browser", S.get("box_data_url") or "https://app.box.com", help="Sign in to Box here, then let Box Drive sync, then reload this page.")
+        e1.link_button("Open Box in the browser", boxapi.load()["urls"]["data"], help="Sign in to Box here, then let Box Drive sync, then reload this page.")
         if e2.button("Try again", key="err_retry"):
             st.session_state.pop("sync_err", None)
             _load_all = c.sync_sources(conn, S, force=False)
