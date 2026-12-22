@@ -783,7 +783,7 @@ def ov_table(title, rows, mode, key, intro=""):
     want = list(ed.loc[ed["Detail"], "Job"])
     for jn in want[:5]:
         with st.expander(f"Detail · {jn} · {byjob[jn]['job_name']}", expanded=True):
-            show_job_detail(jn)
+            show_job_detail(jn, invoices=True)
     if len(want) > 5:
         st.caption(f"Detail is shown for the first 5 of {len(want)} ticked jobs.")
 
@@ -929,8 +929,24 @@ def co_breakdown(items):
         co_table(jn, sp, "bd")
 
 
-def show_job_detail(jn):
-    """Everything about one job: created date, salesperson, PM, contract, % complete, change orders, payment history."""
+def invoice_table(jn):
+    """Read-only list of the job's invoices with a totals row. Shown on screen only: never exported, never saved in the payment history."""
+    inv = c.job_invoices(conn, jn)
+    if not inv:
+        st.caption("No invoices found for this job in the Invoices file.")
+        return
+    cols = {"Title": "title", "Status": "status", "Total Price": "total_price", "Amount Paid": "amount_paid", "Invoice Balance": "balance",
+            "Date Paid": "date_paid", "CreatedBy": "created_by", "CreatedDate": "created_date"}
+    show = lambda v: "" if v is None else f"{v:,.2f}" if isinstance(v, float) else str(v)      # text cells: a missing value stays blank
+    rows = inv + [{"title": "TOTAL", **c.invoice_totals(inv)}]
+    st.dataframe(pd.DataFrame([{k: show(x.get(f)) for k, f in cols.items()} for x in rows]), hide_index=True, width="stretch",
+                 column_config={k: st.column_config.TextColumn(k, alignment="right") for k, f in cols.items() if f in c.INVOICE_SUMS})
+    if any(v in (x["status"] or "").lower() for x in inv for v in ("void", "cancel")):
+        st.caption("The totals include void / cancelled invoices.")
+
+
+def show_job_detail(jn, invoices=False):
+    """Everything about one job: created date, salesperson, PM, contract, % complete, change orders, invoices (Overview only), payment history."""
     info = c.job_info(conn, jn)
     if not info:
         st.warning("No data found for this job.")
@@ -954,6 +970,9 @@ def show_job_detail(jn):
     co_table(info["job_no"], info["salesperson"], "jd")
     if any(not x["created_date"] for x in info["change_orders"]):
         st.caption("Some CO dates are missing: the ChangeOrders file may be older than its latest export.")
+    if invoices:
+        st.markdown("**Invoices**")
+        invoice_table(info["job_no"])
     st.markdown("**Payment history**")
     if info["payouts"]:
         st.dataframe(pd.DataFrame([{"Type": x["kind"], "Amount": x["amount"], "Paid date": dash(x["paid_date"]), "Cycle": label(x["cycle"]),

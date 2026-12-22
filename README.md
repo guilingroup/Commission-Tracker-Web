@@ -5,13 +5,13 @@ Everything runs on this computer: Python + SQLite + Streamlit.
 
     pip install -r requirements.txt
     streamlit run app.py
-    python -m pytest -q          # tests run on the real files in tests/real_data
+    python -m pytest -q          # synthetic Excel files built inside the tests
 
 ## Workflow
 1. **Upload**: choose Jobsites.xlsx, ChangeOrders.xlsx and (optionally) a job-filter file (only the `Job` column is read) by file path (Browse or type). No cycle needed.
    The app re-reads each file from its path every time it opens (and when the file changes); it keeps no copy, only the payment history. Choosing files never records any payment.
 2. **Overview**: three tables for the jobs in the filter file: under 50% (progress), 50% or more (waiting to pay), Final (waiting to pay).
-   Tick *Add to pay*, optionally edit the amount, press the button. Tick *Detail* to see everything about a job, change orders included.
+   Tick *Add to pay*, optionally edit the amount, press the button. Tick *Detail* to see everything about a job, change orders and invoices included (the invoices are for viewing only, never exported).
 3. **Review**: check the list, tick "I have checked", pick the pay cycle (and optional paid date) and press *Move to history (paid)*. Only now is the history written.
 4. **CO adjustments**: jobs already paid Final whose change orders changed later (only the difference is paid / taken back).
 5. **History**: Prepaid and Final tables, revert a wrong transaction, and **Export / import** the whole history to move it to another computer.
@@ -32,7 +32,7 @@ Everything runs on this computer: Python + SQLite + Streamlit.
 - To move to another computer: History → Export, then History → Import on the other computer.
 
 ## Invoice pay-date cycles and the sales report
-- In ⚙ Settings choose the **full Invoice Payments export** (columns Job, Date paid, Payment amount; Status optional - void/cancelled/refunded rows are ignored), the full Jobsites and the full ChangeOrders.
+- In ⚙ Settings choose the **full Invoice Payments export** (columns Job, Date paid, Payment amount; Status optional - void/cancelled/refunded rows are ignored; Title, Total Price, Amount Paid, Invoice Balance, CreatedBy and CreatedDate are shown in the job *Detail*), the full Jobsites and the full ChangeOrders.
 - Overview has an **Invoice pay cycle** box (cycle A = 1-15, cycle B = 16-end of month, newest cycle selected by default, or "All pay dates"). Only jobs with an invoice payment dated inside that cycle are listed; the 50% and Final tables also show the Jobsites Status and the invoice amount paid in the cycle. The "Invoice filter" switch turns this off.
 - History → Actions → **Sales report**: choose a year (or all), press "Prepare sales report", then download. Sheets: Summary, Guilin Sales (jobs not closed), Finished Job, and one sheet per closing quarter ("Q4 2026 Sales Filing"). Closing quarter / month = date of the LAST invoice payment of a closed job. A job is closed when Jobsites Status is CLOSED, a Final is in the history, or it is paid in full. Every APPROVED change order has its own column (#1, #2, ...). Jobs without a Contract Price show 0.
 

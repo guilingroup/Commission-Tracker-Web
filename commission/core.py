@@ -103,6 +103,10 @@ CREATE TABLE IF NOT EXISTS job_filter(
 CREATE TABLE IF NOT EXISTS invoice_payments(
   snapshot_id INTEGER, job_no TEXT, label TEXT, client TEXT, invoice TEXT, date_paid TEXT, amount REAL, status TEXT);
 CREATE INDEX IF NOT EXISTS ix_invpay_job ON invoice_payments(job_no);
+CREATE TABLE IF NOT EXISTS job_invoices(
+  snapshot_id INTEGER, job_no TEXT, title TEXT, status TEXT, total_price REAL, amount_paid REAL, balance REAL,
+  date_paid TEXT, created_by TEXT, created_date TEXT);
+CREATE INDEX IF NOT EXISTS ix_jobinv_job ON job_invoices(job_no);
 CREATE TABLE IF NOT EXISTS change_orders(
   job_no TEXT, co_id TEXT, title TEXT, total_price REAL, status TEXT, created_by TEXT,
   snapshot_id INTEGER, PRIMARY KEY(job_no, co_id));
@@ -274,37 +278,91 @@ def read_job_filter(path) -> list[dict]:
 VOID_STATUS = ("void", "cancel", "declin", "fail", "refund", "reject")
 
 
-def read_invoice_payments(path) -> list[dict]:
-    """Invoice Payments export (Job, Client, Invoice, Date paid, Payment amount, Status). Column names are matched ignoring case/spaces.
+def _head_key(h) -> str:
+    """'Date Paid' / 'DATEPAID' / ' date  paid ' -> 'datepaid' (invoice file headers are matched ignoring case and spaces)."""
+    return re.sub(r"\s+", "", str(h if h is not None else "")).lower()
+
+
+def read_invoice_rows(path) -> list[dict]:
+    """Every row of the invoice file as {normalized header: value}. The header row is the first one with a Job column; [] when there is none."""
+    ws = openpyxl.load_workbook(path, data_only=True, read_only=True).worksheets[0]
+    header, out = None, []
+    for i, r in enumerate(ws.iter_rows(values_only=True)):
+        if header is None:
+            keys = [_head_key(x) for x in r]
+            if "job" in keys:
+                header = keys
+            elif i > 15:
+                break
+            continue
+        if any(v is not None for v in r):
+            out.append(dict(zip(header, r)))
+    return out
+
+
+def read_invoice_payments(path, rows: list[dict] | None = None) -> list[dict]:
+    """Payments of the invoice file (Job, Client, Invoice, Date paid, Payment amount / Amount Paid, Status). Column names are matched ignoring case/spaces.
     Payments that are void / cancelled / refunded are skipped. Returns [] when the file has no date column (an old job-only filter file)."""
-    try:
-        rows = read_table(path, ["Job"])
-    except ValueError:
-        return []
+    rows = read_invoice_rows(path) if rows is None else rows
     if not rows:
         return []
-    low = {str(k).strip().lower(): k for k in rows[0] if k is not None}
-    pick = lambda *names: next((low[n] for n in names if n in low), None)
-    kd, ka = pick("date paid", "payment date", "paid date", "date"), pick("payment amount", "amount paid", "amount", "payment")
-    kc, ki, ks = pick("client", "customer"), pick("invoice", "invoice #"), pick("status")
+    pick = lambda *names: next((n for n in names if n in rows[0]), None)
+    kd, ka = pick("datepaid", "paymentdate", "paiddate", "date"), pick("paymentamount", "amountpaid", "amount", "payment")
+    kc, ki, ks = pick("client", "customer"), pick("invoice", "invoice#"), pick("status")
     if not kd or not ka:
         return []
     out = []
     for r in rows:
-        jn, d, amt = job_no(r.get("Job")), to_date(r.get(kd)), to_num(r.get(ka))
+        jn, d, amt = job_no(r.get("job")), to_date(r.get(kd)), to_num(r.get(ka))
         stt = str(r.get(ks) or "").strip() if ks else ""
         if not jn or not d or amt is None or any(v in stt.lower() for v in VOID_STATUS):
             continue
-        out.append({"job_no": jn, "label": str(r["Job"]).strip(), "client": (str(r.get(kc) or "").strip() or None) if kc else None,
+        out.append({"job_no": jn, "label": str(r["job"]).strip(), "client": (str(r.get(kc) or "").strip() or None) if kc else None,
                     "invoice": (str(r.get(ki) or "").strip() or None) if ki else None, "date_paid": d, "amount": amt, "status": stt})
+    return out
+
+
+# job_invoices column -> (normalized header in the invoice file, converter)
+_txt = lambda v: (str(v).strip() or None) if v is not None else None
+INVOICE_COLS = {"title": ("title", _txt), "status": ("status", _txt), "total_price": ("totalprice", to_num), "amount_paid": ("amountpaid", to_num),
+                "balance": ("invoicebalance", to_num), "date_paid": ("datepaid", to_date), "created_by": ("createdby", _txt),
+                "created_date": ("createddate", to_date)}
+INVOICE_SUMS = ("total_price", "amount_paid", "balance")
+
+
+def read_job_invoices(path, rows: list[dict] | None = None) -> list[dict]:
+    """Every invoice of the invoice file, paid or not, void ones included (shown in the job Detail only, never used in a calculation).
+    A column the file does not have stays None."""
+    out = []
+    for r in read_invoice_rows(path) if rows is None else rows:
+        jn = job_no(r.get("job"))
+        x = {k: conv(r.get(h)) for k, (h, conv) in INVOICE_COLS.items()}
+        if jn and any(v is not None for v in x.values()):
+            out.append({"job_no": jn, **x})
+    return out
+
+
+def job_invoices(conn, jn: str) -> list[dict]:
+    """Invoices of one job, oldest created first (no created date = last)."""
+    return [dict(r) for r in conn.execute(f"""SELECT {",".join(INVOICE_COLS)} FROM job_invoices WHERE job_no=?
+                                              ORDER BY created_date IS NULL, created_date, rowid""", (jn,))]
+
+
+def invoice_totals(invoices: list[dict]) -> dict:
+    """Totals of the money columns over all listed invoices; None when a column has no value at all."""
+    out = {}
+    for k in INVOICE_SUMS:
+        vals = [x[k] for x in invoices if x[k] is not None]
+        out[k] = round(sum(vals), 2) if vals else None
     return out
 
 
 def ingest_job_filter(conn, src, cycle: str | None = None) -> dict:
     """The 'invoice' file: the jobs in it are the Overview filter; when it has Date paid + Payment amount the payments are stored too
-    (this is what the pay-date cycle filter and the sales report use)."""
+    (this is what the pay-date cycle filter and the sales report use). Every invoice is also kept in job_invoices for the job Detail."""
     items = read_job_filter(src)
-    pays = read_invoice_payments(src)
+    rows = read_invoice_rows(src)
+    pays, invoices = read_invoice_payments(src, rows), read_job_invoices(src, rows)
     stored = _store_copy(conn, "job_filter", src)
     sid = _new_snapshot(conn, "job_filter", src, stored, cycle, len(items))
     for it in items:
@@ -312,6 +370,8 @@ def ingest_job_filter(conn, src, cycle: str | None = None) -> dict:
     for x in pays:
         conn.execute("INSERT INTO invoice_payments VALUES(?,?,?,?,?,?,?,?)",
                      (sid, x["job_no"], x["label"], x["client"], x["invoice"], x["date_paid"], x["amount"], x["status"]))
+    conn.executemany(f"INSERT INTO job_invoices(snapshot_id,job_no,{','.join(INVOICE_COLS)}) VALUES({','.join('?' * (len(INVOICE_COLS) + 2))})",
+                     [(sid, x["job_no"], *(x[k] for k in INVOICE_COLS)) for x in invoices])
     conn.commit()
     known = {r["job_no"] for r in conn.execute("SELECT job_no FROM jobs")}
     return {"snapshot_id": sid, "jobs": len(items), "payments": len(pays),
@@ -365,6 +425,7 @@ def delete_job_filter(conn, snapshot_id: int) -> int:
         raise ValueError("Filter file not found.")
     n = conn.execute("DELETE FROM job_filter WHERE snapshot_id=?", (snapshot_id,)).rowcount
     conn.execute("DELETE FROM invoice_payments WHERE snapshot_id=?", (snapshot_id,))
+    conn.execute("DELETE FROM job_invoices WHERE snapshot_id=?", (snapshot_id,))
     conn.execute("DELETE FROM snapshots WHERE id=?", (snapshot_id,))
     conn.commit()
     return n
@@ -397,7 +458,7 @@ def _wipe_source(conn, key: str):
     elif key == "co":
         conn.execute("DELETE FROM change_orders"); conn.execute("DELETE FROM snapshots WHERE kind='change_orders'")
     else:
-        conn.execute("DELETE FROM job_filter"); conn.execute("DELETE FROM invoice_payments")
+        conn.execute("DELETE FROM job_filter"); conn.execute("DELETE FROM invoice_payments"); conn.execute("DELETE FROM job_invoices")
         conn.execute("DELETE FROM snapshots WHERE kind='job_filter'")
     conn.commit()
 
@@ -424,7 +485,7 @@ def sync_sources(conn, settings: dict, force: bool = False) -> dict:
         if not p.is_file():
             out["errors"][key] = f"{title} file not found: {raw}"
             continue
-        sg = f"{p}|{_sig(p)}|v2"                      # v2: the invoice file now also stores Date paid -> files read by an older build are read again once
+        sg = f"{p}|{_sig(p)}|v3"                      # v3: the invoice file now also fills job_invoices (v2: Date paid) -> files read by an older build are read again once
         if sigs.get(key) == sg and not force:
             continue
         try:
