@@ -11,7 +11,7 @@ import streamlit as st
 
 from commission import boxapi
 from commission import core as c
-from commission.finaltable import FIN_MAP, apply_edits
+from commission.finaltable import FIN_MAP, apply_edits, pay_list_block
 
 st.set_page_config(page_title="Commission Tracker", layout="wide", initial_sidebar_state="collapsed")
 
@@ -632,6 +632,9 @@ def pay_target(key):
 # ---------- waiting list for Review (kept across tabs): {"job|kind": payment}
 STAGED = st.session_state.setdefault("staged", {})
 KIND_NAME = {c.PREPAID: "50%", c.FINAL: "Final"}
+# jobs added by hand from Search into the 50% / Final tables (they show there even if the filters hide them)
+PINNED = st.session_state.setdefault("pinned", set())                  # {(job_no, kind)}
+PIN_TABLE = {c.PREPAID: "ov_t2", c.FINAL: "ov_t3"}
 
 
 def co_ignore_box(rows, key):
@@ -760,6 +763,7 @@ def ov_table(title, rows, mode, key, intro=""):
         st.rerun()
     if mode is not None:
         pk = ed[ed["Add to pay"]]
+        st.session_state[f"{key}_live"] = set(pk["Job"])
         st.caption(f"{len(pk)} jobs ticked, total {pk['Amount to pay (editable)'].sum():,.2f} · total waiting in the Review tab: {len(STAGED)} payments.")
         if st.button("Add ticked jobs to pay", type="primary", key=key + "_add"):
             for jn in byjob:
@@ -805,6 +809,9 @@ def overview_page():
     under = [r for r in rows if r["state"] == "WAITING"]
     half = [r for r in rows if r["state"] in ("READY_50", "MISSED_50") or (r["state"] == "READY_FINAL" and r["prepaid_amount"] is None)]
     fin = [r for r in rows if r["state"] == "READY_FINAL"]
+    for lst, kind in ((half, c.PREPAID), (fin, c.FINAL)):     # jobs added by hand from Search
+        have_ = {r["job_no"] for r in lst}
+        lst += [r for r in _all if (r["job_no"], kind) in PINNED and r["job_no"] not in have_ and pay_list_block(r, kind) is None]
     other = [r for r in rows if r["state"] in ("PREPAID", "FINAL_PAID", "NO_INVOICE")]
     st.caption(f"Under 50%: {len(under)} · 50% or more, waiting to add to pay: {len(half)} · Final waiting to add to pay: {len(fin)} · other: {len(other)}")
     st.caption("You can edit Contract Price, Received and Rate directly in the tables (Rate as a decimal: 0.10 = 10%). "
@@ -817,6 +824,16 @@ def overview_page():
     ov_table("3. Final, waiting to Add to pay", fin, c.FINAL, "ov_t3",
              "Jobs that reached 100% (a job whose 50% was never paid is here too, with Paid Portion 0). Tick 'Add to pay', then press the button below the table.")
     co_ignore_box(fin, "ov_coi")
+    if PINNED:
+        with st.expander(f"Jobs added from Search ({len(PINNED)})"):
+            for jn_, kind in sorted(PINNED):
+                a1, a2 = st.columns([6, 1], vertical_alignment="center")
+                a1.write(f"**{jn_}** · {KIND_NAME[kind]} table")
+                if a2.button("Remove", key=f"unpin_{jn_}_{kind}"):
+                    PINNED.discard((jn_, kind))
+                    STAGED.pop(f"{jn_}|{kind}", None)
+                    st.session_state["ov_ver"] = st.session_state.get("ov_ver", 0) + 1
+                    st.rerun()
     manual_edits_box()
     if other:
         st.divider()
@@ -996,6 +1013,36 @@ def job_detail_panel(rows, key):
     show_job_detail(rows[sel[0]]["job_no"])
 
 
+def add_from_search(found):
+    """Put one of the jobs found into the 50% or Final table of Overview."""
+    byno = {r["job_no"]: r for r in _all}
+    opts = {f"{r['job_no']} · {r['job_name'] or ''}": byno[r["job_no"]] for r in found if r["job_no"] in byno}
+    if not opts:
+        return
+    st.markdown("**Add a found job to a pay table**")
+    s1, s2, s3 = st.columns([4, 1.5, 1.5], vertical_alignment="center")
+    pick = s1.selectbox("Job to add", list(opts), index=0 if len(opts) == 1 else None, placeholder="Pick a job…",
+                        label_visibility="collapsed", key="sr_pick")
+    if not pick:
+        return
+    r = opts[pick]
+    jn, notes = r["job_no"], []
+    for col, kind in ((s2, c.PREPAID), (s3, c.FINAL)):
+        why = pay_list_block(r, kind)
+        if why:
+            notes.append(f"{KIND_NAME[kind]}: {why}.")
+        if col.button(f"Add to {KIND_NAME[kind]} list", key=f"sr_add_{kind}", disabled=bool(why), width="stretch"):
+            PINNED.add((jn, kind))
+            for k_, t in PIN_TABLE.items():                       # keep what is already ticked, tick the added job
+                st.session_state[f"{t}_ticks"] = st.session_state.get(f"{t}_live", set()) | ({jn} if k_ == kind else set())
+            st.session_state["ov_ver"] = st.session_state.get("ov_ver", 0) + 1
+            st.session_state["flash"] = [f"Job {jn} is now ticked in the {KIND_NAME[kind]} table of Overview. "
+                                         "Press 'Add ticked jobs to pay' below that table."]
+            st.rerun()
+    if notes:
+        st.caption(" ".join(notes))
+
+
 def search_results():
     _res = c.search_jobs(conn, search_q, tol, final_min, EXC, match_all=bool(STATUS[status_f]))
     if STATUS[status_f]:
@@ -1026,6 +1073,7 @@ def search_results():
                                    for r in _res[:200]]), hide_index=True, width="stretch")
         if len(_res) > 200:
             st.caption(f"Showing the first 200 of {len(_res)} results; type something more specific.")
+        add_from_search(_res[:200])
         _cos = [(r["job_no"], r["salesperson"]) for r in _res[:20]]
         _det = [d for jn, sp in _cos for d in c.change_order_detail(conn, jn, sp)]
         if _det:

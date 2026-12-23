@@ -12,6 +12,7 @@ Everything runs on this computer: Python + SQLite + Streamlit.
    The app re-reads each file from its path every time it opens (and when the file changes); it keeps no copy, only the payment history. Choosing files never records any payment.
 2. **Overview**: three tables for the jobs in the filter file: under 50% (progress), 50% or more (waiting to pay), Final (waiting to pay).
    Tick *Add to pay*, optionally edit the amount, press the button. Tick *Detail* to see everything about a job, change orders and invoices included (the invoices are for viewing only, never exported).
+   **Add from Search**: pick a found job and press *Add to 50% list* or *Add to Final list*. It appears, ticked, in that table even when the pay-cycle or salesperson filter hides it; then press *Add ticked jobs to pay*. The payment rules still apply, and the added list lasts for the current session.
 3. **Review**: check the list, tick "I have checked", pick the pay cycle (and optional paid date) and press *Move to history (paid)*. Only now is the history written.
 4. **CO adjustments**: jobs already paid Final whose change orders changed later (only the difference is paid / taken back).
 5. **History**: Prepaid and Final tables, revert a wrong transaction, and **Export / import** the whole history to move it to another computer.
