@@ -1158,7 +1158,7 @@ if page == "History":
         _ec_all = [x for x in CYCLES if c.payouts_for(conn, x)] or CYCLES
         _ec_def = c.latest_cycle(conn)
         ecyc = st.selectbox("Pay cycle", _ec_all, index=_ec_all.index(_ec_def) if _ec_def in _ec_all else 0, format_func=label, key="exp_cycle")
-        st.caption("An Overview sheet, then one sheet per salesperson, for the pay cycle chosen here.")
+        st.caption("An Overview sheet, one sheet per salesperson for the pay cycle chosen here, then an Other transactions sheet with the payments of all other cycles.")
         if ecyc is None:
             st.button("Export to Excel", disabled=True, key="exp_dis", width="stretch")
             st.caption("Choose a cycle first.")

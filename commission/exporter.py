@@ -241,6 +241,48 @@ def _person_sheet(wb, name, sheet, cycle_label, items, jobs_name):
     return ws, bool(adj)
 
 
+OTHER_SHEET = "Other transactions"
+
+
+def _other_sheet(wb, rows, cycle_label, jobs_name):
+    """Every payment recorded in the OTHER pay cycles, grouped and ordered by pay cycle (newest first), not by paid date."""
+    ws = wb.create_sheet(OTHER_SHEET)
+    _page(ws)
+    NC = 7
+    ws["A1"] = "Payments in other pay cycles"
+    ws["A1"].font = _f(True, 16, NAVY)
+    ws["A2"] = f"Everything in the history except {cycle_label}, newest pay cycle first. Not part of this statement's totals."
+    ws["A2"].font = _f(False, 9, "595959", True)
+    _header(ws, 4, ["Pay cycle", "Salesperson", "Job No.", "Job address", "Payment type", "Paid date", "Amount"])
+    kind_txt = {c.PREPAID: "50% prepaid", c.FINAL: "Final (100%)", c.ADJUST: "Change-order adjustment"}
+    order = {c.PREPAID: 0, c.FINAL: 1, c.ADJUST: 2}
+    r = 5
+    for cy in sorted({x["cycle"] for x in rows}, reverse=True):          # cycle keys 'YYYY-MM-A/B' sort by time
+        _band(ws, r, c.cycle_label(cy), NC)
+        r += 1
+        first = r
+        for x in sorted((x for x in rows if x["cycle"] == cy),
+                        key=lambda x: ((x["salesperson"] or "").lower(), x["job_no"], order.get(x["kind"], 9))):
+            vals = [c.cycle_label(cy), x["salesperson"] or "(no salesperson)", _code(x, jobs_name), _addr(x, jobs_name),
+                    kind_txt.get(x["kind"], x["kind"]), _date(x.get("paid_date")), x["amount"]]
+            for col, v in enumerate(vals, 1):
+                cell = ws.cell(r, col, v)
+                cell.font, cell.border = _f(), BOX
+            ws.cell(r, 6).number_format, ws.cell(r, 7).number_format = DATE, MONEY
+            r += 1
+        ws.cell(r, 1, f"Subtotal — {c.cycle_label(cy)}")
+        ws.cell(r, 7, f"=SUM(G{first}:G{r - 1})").number_format = MONEY
+        for col in range(1, NC + 1):
+            ws.cell(r, col).fill, ws.cell(r, col).font, ws.cell(r, col).border = _fill(GREY), _f(True), BOX
+        r += 2
+    if not rows:
+        ws.cell(r, 1, "No payments in other pay cycles").font = _f(italic=True, color="7F7F7F")
+    for col, w in zip("ABCDEFG", (28, 22, 14, 44, 24, 14, 16)):
+        ws.column_dimensions[col].width = w
+    ws.print_title_rows = "4:4"
+    ws.freeze_panes = "A5"
+
+
 def build_cycle_workbook(conn, cycle: str) -> bytes:
     """Excel file for one pay cycle (all salespeople), as bytes."""
     rows = c.payouts_for(conn, cycle)
@@ -253,7 +295,7 @@ def build_cycle_workbook(conn, cycle: str) -> bytes:
     ov = wb.active
     ov.title = "Overview"
     _page(ov)
-    used: set[str] = set()
+    used: set[str] = {OTHER_SHEET.lower()}
     sheets = {}
     for name in sorted(by, key=str.lower):
         sheets[name] = _sheet_name(name, used)
@@ -334,6 +376,7 @@ def build_cycle_workbook(conn, cycle: str) -> bytes:
         ov.column_dimensions[get_column_letter(i)].width = w
     ov.freeze_panes = "A5"
     wb.calculation.fullCalcOnLoad = True
+    _other_sheet(wb, [x for x in c.payouts_for(conn) if x["cycle"] != cycle], cl, jobs_name)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
