@@ -20,17 +20,24 @@ def apply_edits(df, edited_rows: dict):
     return df
 
 
+EARLY_MIN = 0.40      # a job found by Search may be added by hand when it is above 40% paid
+
+
 def pay_list_block(row: dict, mode: str) -> str | None:
     """Why a job found by Search cannot be added by hand to the 50% (mode=PREPAID) or Final (mode=FINAL) table; None = it can.
-    Adding by hand only bypasses the Overview filters (pay cycle, salesperson); the payment rules stay the same."""
+    By hand, any job above EARLY_MIN can be added to either table; a payment already made is never repeated."""
     if row["excluded"]:
         return "the job is excluded (restore it in the Excluded jobs tab first)"
     if row["state"] == "FINAL_PAID":
         return "Final is already paid"
     if row["state"] == "NO_INVOICE":
         return "the job has no Contract Price"
-    if mode == c.PREPAID:
-        if row["prepaid_amount"] is not None:
-            return "50% is already paid"
-        return None if row["state"] in ("READY_50", "MISSED_50", "READY_FINAL") else "the job has not reached 50%"
-    return None if row["state"] == "READY_FINAL" else "the job has not reached 100%"
+    if mode == c.PREPAID and row["prepaid_amount"] is not None:
+        return "50% is already paid"
+    return None if row["pct"] is not None and row["pct"] > EARLY_MIN else "the job is not above 40% paid"
+
+
+def early_reason(row: dict, mode: str, final_min: float = 0.995, tol: float = 0.02) -> str:
+    """Text when a payment is made before the normal level ('' when the job has reached it)."""
+    need = final_min if mode == c.FINAL else 0.5 - tol
+    return "" if row["pct"] >= need - 1e-9 else f"Added early at {row['pct']:.1%} paid"

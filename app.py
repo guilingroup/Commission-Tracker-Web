@@ -11,7 +11,7 @@ import streamlit as st
 
 from commission import boxapi
 from commission import core as c
-from commission.finaltable import FIN_MAP, apply_edits, pay_list_block
+from commission.finaltable import FIN_MAP, apply_edits, early_reason, pay_list_block
 
 st.set_page_config(page_title="Commission Tracker", layout="wide", initial_sidebar_state="collapsed")
 
@@ -717,7 +717,7 @@ def ov_table(title, rows, mode, key, intro=""):
             sk = STAGED.get(f"{jn}|{mode}")
             if mode == c.PREPAID:
                 sg = r.get("prepay_suggested", r["suggested"])
-                grp = "~50% reached" if r["state"] == "READY_50" else "Also at 100% (Final table too)" if r["state"] == "READY_FINAL" else "Past 50%"
+                grp = early_reason(r, mode, final_min, tol) or "~50% reached" if r["state"] == "READY_50" else "Also at 100% (Final table too)" if r["state"] == "READY_FINAL" else "Past 50%"
                 rec = {"Add to pay": sk is not None or jn in st.session_state.get(f"{key}_ticks", ()), **rec, "Group": grp,
                        "Rate": r["rate"], "Suggested": sg, "Amount to pay (editable)": sk["amount"] if sk else sg}
             else:
@@ -772,7 +772,8 @@ def ov_table(title, rows, mode, key, intro=""):
                 jn, r = x["Job"], byjob[x["Job"]]
                 amt, sug = float(x["Amount to pay (editable)"]), float(x["Suggested"])
                 base = {"name": r["job_name"], "saler": r["salesperson"], "job": jn, "kind": mode, "amount": amt, "suggested": sug,
-                        "note": "; ".join(x_ for x_ in ("manually adjusted" if abs(amt - sug) > 0.005 else "", c.manual_note(r["manual"])) if x_),
+                        "note": "; ".join(x_ for x_ in ("manually adjusted" if abs(amt - sug) > 0.005 else "", c.manual_note(r["manual"]),
+                                          early_reason(r, mode, final_min, tol)) if x_),
                         "label": KIND_NAME[mode]}
                 if mode == c.PREPAID:
                     base["detail"] = {"contract": r["contract"], "rate": r["rate"], "pct": r["pct"], "suggested": sug}
@@ -811,7 +812,17 @@ def overview_page():
     fin = [r for r in rows if r["state"] == "READY_FINAL"]
     for lst, kind in ((half, c.PREPAID), (fin, c.FINAL)):     # jobs added by hand from Search
         have_ = {r["job_no"] for r in lst}
-        lst += [r for r in _all if (r["job_no"], kind) in PINNED and r["job_no"] not in have_ and pay_list_block(r, kind) is None]
+        for r in _all:
+            jn_ = r["job_no"]
+            if (jn_, kind) not in PINNED or jn_ in have_ or pay_list_block(r, kind) is not None:
+                continue
+            if kind == c.PREPAID:                      # below the normal level: the amounts are not computed yet, same formulas
+                sg = c.prepay_amount(r["contract"], r["rate"])
+                lst.append({**r, "suggested": sg, "prepay_suggested": sg})
+            else:
+                calc = r["calc"] or c.final_calc(r["received"], r["rate"], c.deducted_change_orders(conn, jn_, r["salesperson"]),
+                                                 c.paid_total(conn, jn_))
+                lst.append({**r, "calc": calc, "suggested": calc["balance"]})
     other = [r for r in rows if r["state"] in ("PREPAID", "FINAL_PAID", "NO_INVOICE")]
     st.caption(f"Under 50%: {len(under)} · 50% or more, waiting to add to pay: {len(half)} · Final waiting to add to pay: {len(fin)} · other: {len(other)}")
     st.caption("You can edit Contract Price, Received and Rate directly in the tables (Rate as a decimal: 0.10 = 10%). "
@@ -1041,6 +1052,11 @@ def add_from_search(found):
             st.rerun()
     if notes:
         st.caption(" ".join(notes))
+    early = [KIND_NAME[k] for k in (c.PREPAID, c.FINAL) if not pay_list_block(r, k) and early_reason(r, k, final_min, tol)]
+    if early:
+        st.warning(f"Job {jn} is only {r['pct']:.1%} paid: adding it to the {' / '.join(early)} list pays early. "
+                   "An early Final is calculated on the money received so far and can come out negative; "
+                   "later payments then show in CO adjustments.")
 
 
 def search_results():
