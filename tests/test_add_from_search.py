@@ -1,6 +1,6 @@
 """Which jobs found by Search may be added by hand to the 50% / Final tables (made-up rows)."""
 from commission import core as c
-from commission.finaltable import early_reason, pay_list_block
+from commission.finaltable import cycle_reason, early_reason, pay_list_block
 
 
 def row(state, pct, prepaid=None, excluded=False):
@@ -30,3 +30,9 @@ def test_early_note():
     assert early_reason(row("READY_50", 0.48), c.PREPAID) == ""
     assert early_reason(row("MISSED_50", 0.70), c.FINAL) == "Added early at 70.0% paid"
     assert early_reason(row("READY_FINAL", 1.0), c.FINAL) == ""
+
+
+def test_cycle_reason_names_the_cycles_with_payments():
+    paid = {"2026-12-A": {}, "2026-09-B": {"900001": 1250.0}}
+    assert cycle_reason("900001", "2026-12-A", paid) == f"not in the current pay cycle, found in pay cycle {c.cycle_label('2026-09-B')} (1,250.00)"
+    assert cycle_reason("900002", "2026-12-A", paid) == "not in the current pay cycle, no invoice payment date found in any pay cycle"

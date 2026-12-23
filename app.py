@@ -11,7 +11,7 @@ import streamlit as st
 
 from commission import boxapi
 from commission import core as c
-from commission.finaltable import FIN_MAP, apply_edits, early_reason, pay_list_block
+from commission.finaltable import FIN_MAP, apply_edits, cycle_reason, early_reason, pay_list_block
 
 st.set_page_config(page_title="Commission Tracker", layout="wide", initial_sidebar_state="collapsed")
 
@@ -1069,6 +1069,7 @@ def search_results():
     else:
         _dash = lambda v: v if v not in (None, "") else "—"
         _pay = lambda p: (f"{p['amount']:,.2f} · {label(p['cycle'])} · paid {_dash(p.get('paid_date'))}" if p else "not paid")
+        _by_cycle = {cy: c.invoice_paid_in_cycle(conn, cy) for cy in INV_CYCLES}      # INV_CYCLES is newest first
         def _shown(r):
             """Is this job shown in the Overview tables, and if not, why."""
             if r["state"] not in ("READY_50", "MISSED_50", "READY_FINAL"):
@@ -1079,16 +1080,20 @@ def search_results():
             if _want and c.norm(r["salesperson"]) not in _want:
                 why.append("Salesperson filter in the sidebar")
             if use_filter and FILT is not None and r["job_no"] not in FILT:
-                why.append("no invoice payment in the chosen pay cycle")
+                why.append(cycle_reason(r["job_no"], inv_cycle, _by_cycle))
             return "Yes" if not why else "NO, hidden because: " + "; ".join(why)
 
         st.dataframe(pd.DataFrame([{"Job": r["job_no"], "Job name": _dash(r["job_name"]), "Saler": _dash(r["salesperson"]),
                                     "% paid": round(r["pct"] * 100, 1) if r["pct"] is not None else None,
                                     "Status": r["where"], "Shown in Overview?": _shown(r),
                                     "50% paid": _pay(r["prepaid"]), "Final paid": _pay(r["final"])}
-                                   for r in _res[:200]]), hide_index=True, width="stretch")
+                                   for r in _res[:200]]), hide_index=True, width="stretch",
+                     column_config={"Shown in Overview?": st.column_config.TextColumn("Shown in Overview?", width="large")})
         if len(_res) > 200:
             st.caption(f"Showing the first 200 of {len(_res)} results; type something more specific.")
+        _hidden = [r for r in _res[:5] if _shown(r).startswith("NO")]
+        for r in _hidden:                                   # full text under the table: a long reason is cut off inside a cell
+            st.info(f"{r['job_no']}: {_shown(r)}")
         add_from_search(_res[:200])
         _cos = [(r["job_no"], r["salesperson"]) for r in _res[:20]]
         _det = [d for jn, sp in _cos for d in c.change_order_detail(conn, jn, sp)]

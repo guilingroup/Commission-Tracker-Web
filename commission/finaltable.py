@@ -41,3 +41,10 @@ def early_reason(row: dict, mode: str, final_min: float = 0.995, tol: float = 0.
     """Text when a payment is made before the normal level ('' when the job has reached it)."""
     need = final_min if mode == c.FINAL else 0.5 - tol
     return "" if row["pct"] >= need - 1e-9 else f"Added early at {row['pct']:.1%} paid"
+
+
+def cycle_reason(job: str, chosen: str, paid_by_cycle: dict) -> str:
+    """Why the invoice filter hides a job. paid_by_cycle: {cycle: {job_no: amount}}, newest cycle first; chosen may be "ALL"."""
+    found = [f"{c.cycle_label(cy)} ({paid[job]:,.2f})" for cy, paid in paid_by_cycle.items() if job in paid]
+    where = "found in pay cycle " + "; ".join(found) if found else "no invoice payment date found in any pay cycle"
+    return (f"not in the current pay cycle, {where}" if chosen != "ALL" else f"not in the invoice filter, {where}")
