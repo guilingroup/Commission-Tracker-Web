@@ -32,6 +32,8 @@ DEFAULT_URLS = {
     "hist": "https://guilingroup.app.box.com/folder/449716429232",
     "notes": "https://guilingroup.app.box.com/folder/449723997078",
 }
+# "Total to pay per salesperson in a cycle" exports are copied into this folder
+TOTALS_URL = "https://guilingroup.app.box.com/folder/450455624760"
 RETIRED_LINKS = {"4eb2114fb795d18a", "ad182c0b113f6e36", "28513bc02ca160ad", "51177b7eb79e0fb4"}
 LOCK = threading.RLock()
 IN_BROWSER = sys.platform == "emscripten"          # running inside the web page (stlite / Pyodide): no threads, no sockets - Box is reached with XMLHttpRequest
@@ -345,6 +347,20 @@ def upload(folder_id: str, path: Path, file_id: str | None = None, etag: str | N
     if st not in (200, 201):
         raise BoxError(f"Upload to Box failed ({st}): {_json(resp).get('message', '')}")
     return _json(resp)["entries"][0]
+
+
+def save_export(url: str, name: str, content: bytes) -> str:
+    """Put an exported file into a Box folder. A file with the same name gets a new version (Box keeps the old ones).
+    Returns "replaced" or "created"."""
+    import tempfile
+    with LOCK:
+        fid = resolve(url)
+        old = next((it["id"] for it in list_folder(fid) if it["type"] == "file" and it["name"].lower() == name.lower()), None)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / name
+            p.write_bytes(content)
+            upload(fid, p, old)
+    return "replaced" if old else "created"
 
 
 def _subfolder(parent_id: str, name: str) -> str:

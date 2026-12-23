@@ -283,6 +283,33 @@ def _other_sheet(wb, rows, cycle_label, jobs_name):
     ws.freeze_panes = "A5"
 
 
+def build_totals_workbook(cycle: str, columns: list[str], rows: list[list]) -> bytes:
+    """The table 'Total to pay per salesperson in a cycle' as it is on screen. The last row is the total of all salespeople."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Total to pay"
+    _page(ws)
+    ws["A1"] = "Total to pay per salesperson"
+    ws["A1"].font = _f(True, 16, NAVY)
+    ws["A2"] = f"Pay cycle: {c.cycle_label(cycle)}"
+    ws["A2"].font = _f(True, 12)
+    _header(ws, 4, columns)
+    for r, vals in enumerate(rows, 5):
+        last = r == 4 + len(rows)
+        for col, v in enumerate(vals, 1):
+            cell = ws.cell(r, col, v)
+            cell.font, cell.border = _f(last), TOP if last else BOX
+            if last:
+                cell.fill = _fill(GREY)
+            if col > 2:
+                cell.number_format = MONEY
+    for i, w in enumerate([28, 8] + [18] * (len(columns) - 2), 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 def build_cycle_workbook(conn, cycle: str) -> bytes:
     """Excel file for one pay cycle (all salespeople), as bytes."""
     rows = c.payouts_for(conn, cycle)

@@ -1373,6 +1373,28 @@ if page == "History":
                                  tdf["CO adjustment"].sum(), tdf["Total to pay"].sum()]
             st.dataframe(tdf, hide_index=True, width="stretch",
                          column_config={k: st.column_config.NumberColumn(format="%.2f") for k in ["Prepaid 50%", "Final", "CO adjustment", "Total to pay"]})
+            from commission.exporter import build_totals_workbook
+            tname = f"Total_to_pay_{tc}.xlsx"
+            tdata = build_totals_workbook(tc, list(tdf.columns), tdf.round(2).values.tolist())
+
+            def _save_totals(name=tname, data=tdata):
+                if not USE_API:
+                    return
+                try:
+                    how = boxapi.save_export(boxapi.TOTALS_URL, name, data)
+                    st.session_state["totals_msg"] = (True, f"{name} {how} in the Box folder.")
+                except boxapi.BoxError as e:
+                    st.session_state["totals_msg"] = (False, f"{name} was NOT saved to Box: {e}")
+
+            x1, x2 = st.columns(2)
+            x1.download_button("Export to Excel and save to Box" if USE_API else "Export to Excel", data=tdata, file_name=tname,
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               key=f"tot_exp_{tc}", on_click=_save_totals, width="stretch", type="primary")
+            if USE_API:
+                x2.link_button("Open the Box folder", boxapi.TOTALS_URL, width="stretch")
+            _msg = st.session_state.pop("totals_msg", None)
+            if _msg:
+                (st.success if _msg[0] else st.error)(_msg[1])
             st.caption(f"Everything recorded in {label(tc)}: prepaid 50% + final + CO adjustments (adjustments can be negative).")
         st.caption(f"Stored separately at: {Path(data_dir) / 'payout_history.db'} (readable copy: payout_history.csv; reverted transactions: payout_reverted.csv)")
 
