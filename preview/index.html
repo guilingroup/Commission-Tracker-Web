@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Commission Tracker (preview)</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.css" />
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #fff; color: #262730; }
+    #setup { max-width: 560px; margin: 8vh auto; padding: 0 20px; display: none; }
+    #setup input { width: 100%; padding: 10px; margin: 6px 0 12px; box-sizing: border-box; font-size: 15px; }
+    #setup button { padding: 10px 18px; font-size: 15px; background: #c8374a; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+    #note { max-width: 560px; margin: 4vh auto 0; padding: 0 20px; color: #8a5a00; display: none; }
+    #forget { position: fixed; right: 10px; bottom: 8px; font-size: 12px; color: #888; cursor: pointer; text-decoration: underline; z-index: 9; }
+  </style>
+</head>
+<body>
+  <div id="note"></div>
+  <div id="setup">
+    <h2>Commission Tracker</h2>
+    <p>First time on this browser: paste the <b>Client Secret</b> of the Box app (Box Developer Console → your app → Configuration).
+       It is kept only in this browser and is never sent anywhere except to Box.</p>
+    <label>Box app Client ID</label>
+    <input id="cid" autocomplete="off" />
+    <label>Box app Client Secret</label>
+    <input id="sec" type="password" autocomplete="off" />
+    <button id="save">Save and open the app</button>
+  </div>
+  <div id="root"></div>
+  <span id="forget" style="display:none">forget the Box secret on this browser</span>
+
+  <script type="module">
+    import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js";
+
+    const LS = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } };
+    const DEFAULT_CLIENT_ID = "avf5frgucicodp3lt7gu1p7gdss8g69r";
+
+    // Box sends the person back here with ?code=...&state=... (or ?error=...). Read it once and clean the address.
+    const url = new URL(location.href);
+    const oauth = { code: url.searchParams.get("code") || "", state: url.searchParams.get("state") || "", error: url.searchParams.get("error_description") || url.searchParams.get("error") || "" };
+    if (oauth.code || oauth.state || oauth.error) {
+      url.searchParams.delete("code"); url.searchParams.delete("state"); url.searchParams.delete("error"); url.searchParams.delete("error_description");
+      history.replaceState(null, "", url.pathname + (url.search || ""));
+    }
+    if (oauth.error) { const n = document.getElementById("note"); n.style.display = "block"; n.textContent = "Box sign-in was not completed: " + oauth.error; }
+
+    const files = {
+  "app.py": {
+    "url": "./app.py?v=1798231045"
+  },
+  "commission/core.py": {
+    "url": "./commission/core.py?v=1798231045"
+  },
+  "commission/finaltable.py": {
+    "url": "./commission/finaltable.py?v=1798231045"
+  },
+  "commission/exporter.py": {
+    "url": "./commission/exporter.py?v=1798231045"
+  },
+  "commission/boxapi.py": {
+    "url": "./commission/boxapi.py?v=1798231045"
+  }
+};
+    // IndexedDB keeps the history / Box sign-in between visits. Private windows and some privacy settings block it: then run without it.
+    const idbOk = await new Promise((res) => {
+      try { const r = indexedDB.open("ct_probe"); r.onsuccess = () => { r.result.close(); res(true); }; r.onerror = () => res(false); r.onblocked = () => res(false); }
+      catch (e) { res(false); }
+    });
+    if (!idbOk) {
+      const n = document.getElementById("note"); n.style.display = "block";
+      n.textContent = "This browser blocks site storage (private window or privacy setting). The app still works, but it cannot remember the Box sign-in: you sign in again each visit. Use a normal (non-private) window for the full experience.";
+    }
+    const start = () => {
+      document.getElementById("setup").style.display = "none";
+      document.getElementById("forget").style.display = "block";
+      mount({
+        entrypoint: "app.py",
+        files,
+        requirements: ["pandas", "openpyxl"],
+        streamlitConfig: { "theme.base": "light", "theme.primaryColor": "#1f3a5f", "theme.textColor": "#17202b", "client.toolbarMode": "minimal" },
+        idbfsMountpoints: idbOk ? ["/home/pyodide/persist_preview"] : [],      // history, settings cache and the Box sign-in survive closing the browser
+        env: {
+          CT_PREVIEW: "1",
+          CT_REDIRECT: location.origin + location.pathname,
+          CT_CLIENT_ID: LS("ct_cid") || DEFAULT_CLIENT_ID,
+          CT_CLIENT_SECRET: LS("ct_sec") || "",
+          CT_OAUTH_CODE: oauth.code, CT_OAUTH_STATE: oauth.state,
+          CT_DATA_DIR: "/home/pyodide/persist_preview/CommissionData",
+          CT_BOOT: "/home/pyodide/persist_preview/boot.json",
+          CT_BOX_CRED: "/home/pyodide/persist_preview/box_cred.json"
+        }
+      }, document.getElementById("root"));
+    };
+
+    document.getElementById("forget").onclick = () => { LS("ct_sec", null); location.reload(); };
+    if (LS("ct_sec")) start();
+    else {
+      document.getElementById("setup").style.display = "block";
+      document.getElementById("cid").value = LS("ct_cid") || DEFAULT_CLIENT_ID;
+      document.getElementById("save").onclick = () => {
+        const s = document.getElementById("sec").value.trim();
+        if (!s) return;
+        LS("ct_cid", document.getElementById("cid").value.trim()); LS("ct_sec", s); start();
+      };
+    }
+  </script>
+</body>
+</html>
