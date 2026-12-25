@@ -628,10 +628,6 @@ div[class*="st-key-row_"] {border-bottom: 1px solid #eef0f3; padding: .35rem 0;}
 .st-key-paybar p {color:#fff; margin:0;}
 .st-key-paybar button {background:#fff;}
 .st-key-paybar button p {color:#17202b; font-weight:600;}
-/* drawer: review and job detail open on the right */
-[data-testid="stDialog"]:has(.drawer) {justify-content:flex-end;}
-[data-testid="stDialog"]:has(.drawer) > div {width:min(760px,100vw); height:100vh; padding:0 !important; margin:0; justify-content:flex-start; align-items:stretch;}
-[data-testid="stDialog"]:has(.drawer) [role="dialog"] {width:100%; height:100vh; max-height:100vh; margin:0 !important; border-radius:0; overflow-y:auto;}
 /* two-line rows */
 div[class*="st-key-row_"], div[class*="st-key-row_"] [data-testid="stVerticalBlock"] {gap:0;}
 div[class*="st-key-row_"] [data-testid="stMarkdownContainer"], div[class*="st-key-row_"] p {margin-bottom:0;}
@@ -782,7 +778,6 @@ def open_job(jn, kind=None):
 
 @st.dialog("Job detail", width="large", on_dismiss="rerun")
 def job_dialog(jn, kind):
-    text("", "drawer")
     r, info = BY_NO.get(jn), c.job_info(conn, jn)
     if not r or not info:
         st.warning("No data found for this job.")
@@ -892,7 +887,6 @@ def job_dialog(jn, kind):
 # ---------- review drawer
 @st.dialog("Review payments", width="large", on_dismiss="rerun")
 def review_dialog():
-    text("", "drawer")
     if not STAGED:
         st.info("Nothing is waiting for review.")
         return
