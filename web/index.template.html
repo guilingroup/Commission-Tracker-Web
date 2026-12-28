@@ -61,6 +61,7 @@
         entrypoint: "app.py",
         files,
         requirements: ["pandas", "openpyxl"],
+        streamlitConfig: { "theme.base": "light", "theme.primaryColor": "#1f3a5f", "theme.textColor": "#17202b", "client.toolbarMode": "minimal" },
         idbfsMountpoints: idbOk ? ["/home/pyodide/persist"] : [],      // history, settings cache and the Box sign-in survive closing the browser
         env: {
           CT_REDIRECT: location.origin + location.pathname,

@@ -39,6 +39,10 @@ LOCK = threading.RLock()
 IN_BROWSER = sys.platform == "emscripten"          # running inside the web page (stlite / Pyodide): no threads, no sockets - Box is reached with XMLHttpRequest
 
 
+# The preview page only READS Box. Set by preview/index.html (CT_PREVIEW=1).
+READ_ONLY = os.environ.get("CT_PREVIEW") == "1"
+
+
 class BoxError(Exception):
     pass
 
@@ -220,6 +224,8 @@ def _http(method: str, url: str, headers: dict | None = None, data: bytes | None
 
 
 def api(method: str, url: str, *, headers: dict | None = None, data: bytes | None = None) -> tuple[int, bytes]:
+    if READ_ONLY and method.upper() != "GET":                 # last line of defence: no create, upload or change
+        raise BoxError("Preview mode: nothing is written to Box.")
     for attempt in (0, 1):
         h = {"Authorization": f"Bearer {access_token(force=attempt == 1)}", **(headers or {})}
         st, body = _http(method, url, h, data)
@@ -353,6 +359,8 @@ def save_export(url: str, name: str, content: bytes) -> str:
     """Put an exported file into a Box folder. A file with the same name gets a new version (Box keeps the old ones).
     Returns "replaced" or "created"."""
     import tempfile
+    if READ_ONLY:
+        raise BoxError("Preview mode: nothing is written to Box.")
     with LOCK:
         fid = resolve(url)
         old = next((it["id"] for it in list_folder(fid) if it["type"] == "file" and it["name"].lower() == name.lower()), None)
@@ -445,6 +453,8 @@ def pull(cache: Path, settings_file: str) -> list[str]:
 def push(cache: Path, settings_file: str) -> list[str]:
     """cache -> Box for the writable folders: new or changed files (and the files in a 'backup' subfolder). Returns what was uploaded."""
     sent: list[str] = []
+    if READ_ONLY:
+        return sent
     with LOCK:
         for name, r in roots(settings_file).items():
             d = Path(cache) / name

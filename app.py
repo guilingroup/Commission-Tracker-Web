@@ -1,4 +1,5 @@
 """Local UI:  streamlit run app.py   (no sample data, only the files you upload)"""
+import html
 import json
 import os
 import tempfile
@@ -14,6 +15,7 @@ from commission import core as c
 from commission.finaltable import FIN_MAP, apply_edits, cycle_reason, early_reason, pay_list_block
 
 st.set_page_config(page_title="Commission Tracker", layout="wide", initial_sidebar_state="collapsed")
+PREVIEW = boxapi.READ_ONLY
 
 # ---------- data folder (remembered between runs)
 boot = c.read_boot()
@@ -310,7 +312,7 @@ def _load(key, clear=False):
 def _box_api_section():
     st.markdown("##### Box (online)")
     st.caption("You are signed in to Box with your own account; Box permissions are yours. The app reads the four Box folders over the internet "
-               "and sends every change back to Box within seconds. The Client Secret and sign-in stay only on this computer.")
+               + ("(Preview: Box is read only here.) " if PREVIEW else "and sends every change back to Box within seconds. ") + "The Client Secret and sign-in stay only on this computer.")
     b1, b2, b3 = st.columns([1.3, 1.5, 4], vertical_alignment="center")
     if b1.button("Sync now", key="api_sync", type="primary"):
         st.session_state["_pulled_at"] = 0
@@ -456,163 +458,6 @@ def _box_section():
     st.divider()
 
 
-@st.dialog("Settings", width="large")
-def settings_dialog():
-    for m_ in st.session_state.pop("dlg_msgs", []):
-        st.success(m_)
-    _box_section()
-    st.markdown("##### Data files (from the Box data folder)")
-    errs = st.session_state.get("sync_err", _sync["errors"])
-    _fs = c.folder_sources(S.get("box_data_dir", "")) if S.get("box_data_dir") else {}
-    for key, title in (("js", "Jobsites"), ("co", "ChangeOrders"), ("jf", "Invoice Payments")):
-        if errs.get(key):
-            st.error(errs[key])
-        elif _fs.get(key):
-            st.caption(f"{title}: {_fs[key]}")
-        else:
-            st.caption(f"{title}: not found in the Box data folder.")
-    if st.button("Reload the Box files now", key="rl_all"):
-        persist(sigs={})
-        st.rerun()
-    st.divider()
-    st.markdown("##### Rules")
-    r1, r2 = st.columns(2)
-    t_ = r1.number_input("Tolerance around 50% (±%)", 0.0, 20.0, float(S["tol"] * 100), 0.5)
-    f_ = r2.number_input("Final when reached ≥ (%)", 90.0, 100.0, float(S["final_min"] * 100), 0.5)
-    persist(tol=t_ / 100, final_min=f_ / 100)
-    st.divider()
-    st.markdown("##### Data folder")
-    st.caption("Where the payment history and settings are stored (history file: payout_history.db).")
-    d1, d2 = st.columns([6, 2], vertical_alignment="center")
-    nd = d1.text_input("Data folder", value=data_dir, label_visibility="collapsed")
-    if d2.button("Switch folder", disabled=nd.strip() == data_dir):
-        c.write_boot(data_dir=nd.strip())
-        st.session_state.pop("dlg_open", None)
-        st.rerun()
-    st.divider()
-    if st.button("Done", type="primary", key="dlg_done"):
-        st.rerun()                                        # full rerun: the page picks up everything changed here
-    st.caption("Closing this window with × works too; the page refreshes the next time you click something.")
-
-
-def quit_app():
-    import os
-    import threading
-    st.success("The program has stopped. You can close this browser tab.")
-    st.session_state.clear()
-    threading.Timer(0.8, os._exit, args=(0,)).start()
-    st.stop()
-
-
-# ---------- header: title · sections · settings / quit
-st.markdown("""<style>
-[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"], [data-testid="stHeader"], [data-testid="stToolbar"] {display:none;}
-.block-container {padding-top: 1rem; max-width: 100%; padding-left: 2rem; padding-right: 2rem;}
-h1 {font-weight: 800; letter-spacing: -0.5px; margin-bottom: 0;}
-[data-testid="stRadio"] [role="radiogroup"] {gap: .25rem; flex-wrap: wrap; justify-content: center;}
-[data-testid="stRadio"] [role="radiogroup"] label {padding: .35rem .8rem; border-radius: .6rem; cursor: pointer;}
-[data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) {background: rgba(128,128,128,.18); font-weight: 600;}
-[data-testid="stVerticalBlockBorderWrapper"] {border-radius: .9rem;}
-</style>""", unsafe_allow_html=True)
-PAGES = ["Overview", "Review", "CO adjustments", "History", "Excluded jobs", "All jobs"]
-PAGE_SUB = {"Overview": "Jobs by progress: tick to add to pay, then check them in Review.",
-            "Review": "Check what is waiting, pick the pay cycle and move it to the history.",
-            "CO adjustments": "Final payments whose change orders changed after they were paid.",
-            "History": "Everything already paid, by cycle and salesperson. Export, import and fix mistakes here.",
-            "Excluded jobs": "Jobs hidden from every table.",
-            "All jobs": "Every job in the data with its state and commission rate."}
-hc1, hc2, hc3, hc4 = st.columns([2.3, 6, 0.55, 0.55], vertical_alignment="center")
-hc1.markdown("#### Commission Tracker")
-page = hc2.radio("Section", PAGES, horizontal=True, label_visibility="collapsed", key="page",
-                 format_func=lambda p: f"Review ({len(st.session_state.get('staged', {}))})" if p == "Review" and st.session_state.get("staged") else p)
-if hc3.button("⚙", help="Settings: data files, rules, data folder", key="btn_settings", width="stretch"):
-    settings_dialog()
-if not boxapi.IN_BROWSER and hc4.button("⏻", help="Quit the program", key="btn_quit", width="stretch"):
-    quit_app()
-_errs = {**_sync["errors"], **st.session_state.get("sync_err", {})}
-_hs_now = st.session_state.get("hist_status") or {}
-if _errs or _hs_now.get("status") == "error":
-    with st.container(border=True):
-        for _m in list(_errs.values()) + ([_hs_now["msg"]] if _hs_now.get("status") == "error" else []):
-            st.warning(_m)
-        e1, e2, e3 = st.columns([1.6, 1.6, 4])
-        e1.link_button("Open Box in the browser", boxapi.load()["urls"]["data"], help="Sign in to Box here, then let Box Drive sync, then reload this page.")
-        if e2.button("Try again", key="err_retry"):
-            st.session_state.pop("sync_err", None)
-            _load_all = c.sync_sources(conn, S, force=False)
-            persist(sigs=_load_all["sigs"])
-            st.rerun()
-        e3.caption("Box permissions belong to the person signed in, not to this app: sign in to Box (browser and Box Drive), then press Try again.")
-st.markdown(f"# {page}")
-st.caption(PAGE_SUB[page])
-
-# ---------- filter bar: search · salesperson · status · job filter file
-sales = sorted({r["salesperson"] for r in conn.execute("SELECT salesperson FROM jobs") if r["salesperson"]})
-STATUS = {"No status filter": None, "Under 50%": "WAITING", "~50% reached": "READY_50", "Past 50%, unpaid": "MISSED_50",
-          "50% paid, waiting for 100%": "PREPAID", "100% reached, Final due": "READY_FINAL", "Fully paid": "FINAL_PAID", "No Contract Price": "NO_INVOICE"}
-INV_CYCLES = c.invoice_cycles(conn)                      # pay cycles that contain at least one invoice payment (newest first)
-_opts = ["ALL"] + INV_CYCLES
-_want_c = S.get("invoice_cycle", "AUTO")
-if page == "History":                                         # History has its own filters (inside its Overview tab)
-    search_q, status_f, use_filter = "", "No status filter", bool(S["use_job_filter"])
-    who = [s for s in S["salespersons"] if s in sales]
-    inv_cycle = _want_c if _want_c in _opts else (INV_CYCLES[0] if INV_CYCLES else "ALL")
-else:
-    with st.container(border=True):
-        f1, f2, f3, f4, f5 = st.columns([2.8, 1.6, 1.6, 1.7, 1.2], vertical_alignment="center")
-        search_q = f1.text_input("Search job", placeholder="Search job… number, customer, salesperson, change order", label_visibility="collapsed",
-                                 icon=":material/search:", key="q", help="Searches all jobs, ignoring the filters and exclusions on the right.")
-        who = f2.multiselect("Salesperson", sales, default=[s for s in S["salespersons"] if s in sales], placeholder="No salesperson filter",
-                             label_visibility="collapsed", key="who")
-        status_f = f3.selectbox("Status", list(STATUS), label_visibility="collapsed", key="status_f", help="Applies to the search results.")
-        _idx = _opts.index(_want_c) if _want_c in _opts else (1 if INV_CYCLES else 0)
-        inv_cycle = f4.selectbox("Invoice pay cycle", _opts, index=_idx, label_visibility="collapsed", key="inv_cycle_sel",
-                                 format_func=lambda x: "All pay dates" if x == "ALL" else f"Paid {c.cycle_label(x)}",
-                                 help="Overview shows only the jobs that have an invoice payment dated inside this cycle (cycle A = 1–15, cycle B = 16–end of month).")
-        use_filter = f5.toggle("Invoice filter", value=bool(S["use_job_filter"]),
-                               help="Only show the jobs of the invoice file (inside the chosen pay cycle). Turn off to show every job.")
-if page != "History" and "jf" in (S.get("sigs") or {}) and not INV_CYCLES:
-    st.warning("The invoice file is loaded but no payment dates were read from it. It needs the columns Job, Date paid and Payment amount "
-               "(⚙ Settings → Box → Reload the Box files now). Until then the pay-cycle filter cannot be used.")
-if page != "History":
-    persist(salespersons=who, use_job_filter=use_filter, **({"invoice_cycle": inv_cycle} if INV_CYCLES else {}))
-
-tol, final_min = float(S["tol"]), float(S["final_min"])
-FILT = c.invoice_jobs(conn, None if inv_cycle == "ALL" else inv_cycle) if use_filter else None
-PAID_IN = c.invoice_paid_in_cycle(conn, inv_cycle) if (use_filter and inv_cycle != "ALL" and INV_CYCLES) else {}
-
-EXC = set(S["excluded_jobs"])
-_all = c.job_overview(conn, tol, final_min, None, EXC, include_excluded=True, overrides=S.get("overrides") or {})   # computed once for the whole page
-_want = {c.norm(x) for x in who}
-by_saler = lambda rows: [r for r in rows if not _want or c.norm(r["salesperson"]) in _want]
-ov = [r for r in by_saler(_all) if not r["excluded"]]
-ov_all_states = ov                                           # used by the summary line
-in_filter = lambda r: FILT is None or r["job_no"] in FILT      # the filter file applies to every job in Overview (50% + Final), not to CO adjustments
-
-# ---------- summary: explains why a table can be empty
-if page != "History":
-    if not _all:
-        st.info("No data yet: open Settings (⚙) and choose the Jobsites.xlsx file (it must have a Contract Price column).")
-    else:
-        _by = {}
-        for _r in ov:
-            if _r["state"] in ("READY_50", "MISSED_50", "READY_FINAL") and not in_filter(_r):
-                continue
-            _by[_r["state"]] = _by.get(_r["state"], 0) + 1
-        _hidden_sp = len([r for r in _all if r["job_no"] not in EXC]) - len(ov_all_states)
-        _nocon = len([r for r in _all if r["state"] == "NO_INVOICE"])
-        st.caption(f"{len(_all)} jobs in the data · showing {len(ov)} · hidden by Salesperson filter: {max(_hidden_sp, 0)} "
-                   f"· excluded: {len(EXC)} · no Contract Price: {_nocon} · "
-                   f"~50%: {_by.get('READY_50', 0)} · past 50% unpaid: {_by.get('MISSED_50', 0)} · "
-                   f"under 50%: {_by.get('WAITING', 0)} · 50% paid: {_by.get('PREPAID', 0)} · Final ready: {_by.get('READY_FINAL', 0)}")
-        if _nocon:
-            _jw = c.jobs_without_contract(conn)
-            _blank = len([x for x in _jw if x["reason"].startswith("Contract")])
-            st.warning(f"{_nocon} jobs have no Contract Price: {_blank} have a blank Contract Price cell in the latest file, "
-                       f"{len(_jw) - _blank} are not in the latest Jobsites file. See the list in the All jobs tab.")
-        if who and _hidden_sp > 0 and not ov:
-            st.warning("The Salesperson filter in the sidebar is hiding every job. Remove some names to see more.")
-
 def save_upload(f):
     tmp = Path(tempfile.mkdtemp()) / f.name
     tmp.write_bytes(f.getvalue())
@@ -693,180 +538,6 @@ def reset_manual(job):
     persist(overrides=ov_)
 
 
-def ov_table(title, rows, mode, key, intro=""):
-    """mode: None = view only; PREPAID = tick Add to pay 50%; FINAL = tick Add to pay Final."""
-    st.subheader(f"{title} ({len(rows)})")
-    if intro:
-        st.caption(intro)
-    if not rows:
-        st.info("No jobs.")
-        return
-    recs = []
-    for r in rows:
-        jn = r["job_no"]
-        rec = {"Detail": False, "Job": jn, "Job name": r["job_name"], "Salesperson": r["salesperson"], "Contract Price": r["contract"],
-               "Received": r["received"], "% paid": round(r["pct"] * 100, 1) if r["pct"] is not None else None}
-        if mode is not None:                                   # 50% and Final tables also show the Jobsites Status column (+ invoice paid in the chosen cycle)
-            rec = {**{k: v for k, v in rec.items() if k != "% paid"}, "Status (Jobsites)": r.get("status") or "—", "% paid": rec["% paid"]}
-            if PAID_IN:
-                rec["Invoice paid in cycle"] = PAID_IN.get(jn)
-        if mode is None:
-            if r["state"] == "WAITING":
-                rec["Still needed to reach 50%"] = max(0.0, r["contract"] * 0.5 - (r["received"] or 0.0))
-        else:
-            sk = STAGED.get(f"{jn}|{mode}")
-            if mode == c.PREPAID:
-                sg = r.get("prepay_suggested", r["suggested"])
-                grp = early_reason(r, mode, final_min, tol) or "~50% reached" if r["state"] == "READY_50" else "Also at 100% (Final table too)" if r["state"] == "READY_FINAL" else "Past 50%"
-                rec = {"Add to pay": sk is not None or jn in st.session_state.get(f"{key}_ticks", ()), **rec, "Group": grp,
-                       "Rate": r["rate"], "Suggested": sg, "Amount to pay (editable)": sk["amount"] if sk else sg}
-            else:
-                calc = r["calc"]
-                rec = {"Add to pay": sk is not None or jn in st.session_state.get(f"{key}_ticks", ()), **rec, "Final Payment": calc["final_payment"], "Sales Tax": calc["tax"],
-                       "Change Orders": calc["change_orders"], "Net Contract": calc["net"], "Rate": calc["rate"],
-                       "Total Commission": calc["total_commission"], "Paid Portion": calc["already_paid"],
-                       "Suggested": calc["balance"], "Amount to pay (editable)": sk["amount"] if sk else calc["balance"]}
-        rec["Note"] = note_of(jn)                               # last column of every row
-        recs.append(rec)
-    view = pd.DataFrame(recs)
-    fmt = {k: st.column_config.NumberColumn(k, format="%.2f") for k in view.columns
-           if k not in ("Detail", "Add to pay", "Job", "Job name", "Salesperson", "Group", "% paid", "Rate", "Status (Jobsites)", "Note")}
-    fmt["Rate"] = st.column_config.NumberColumn("Rate", format="%.3f")
-    fmt["Note"] = st.column_config.TextColumn("Note", width="large", help="Saved for the job (shared through Box); shown in History, never in the Excel exports.")
-    editable = ("Detail", "Add to pay", "Amount to pay (editable)", "Contract Price", "Received", "Rate", "Note")
-    byjob = {r["job_no"]: r for r in rows}
-    ed = st.data_editor(view, key=f"{key}_{st.session_state.get('ov_ver', 0)}", hide_index=True, width="stretch", column_config=fmt,
-                        disabled=[x for x in view.columns if x not in editable])
-    _fmap = (("Contract Price", "contract", "contract_file"), ("Received", "received", "received_file"), ("Rate", "rate", None))
-    _changes = []
-    for col, fld, fkey in _fmap:
-        if col not in view.columns:
-            continue
-        for i in view.index:
-            a, b = view.at[i, col], ed.at[i, col]
-            if pd.isna(a) and pd.isna(b):
-                continue
-            if pd.isna(a) != pd.isna(b) or abs(float(a) - float(b)) > 1e-9:
-                jn_ = view.at[i, "Job"]
-                orig = byjob[jn_][fkey] if fkey else (byjob[jn_]["manual"].get("rate") or {}).get("orig", byjob[jn_]["rate"])
-                _changes.append((jn_, fld, None if pd.isna(b) else float(b), orig))
-    _nchg = [(view.at[i, "Job"], "" if pd.isna(ed.at[i, "Note"]) else str(ed.at[i, "Note"])) for i in view.index
-             if (view.at[i, "Note"] or "") != ("" if pd.isna(ed.at[i, "Note"]) else str(ed.at[i, "Note"]))]
-    for jn_, txt in _nchg:
-        c.set_note(data_dir, S, jn_, txt)
-    if _changes or _nchg:                                           # hand edit: remember it, keep the ticks, redraw the tables with the new numbers
-        for jn_, fld, new, orig in _changes:
-            save_manual(jn_, fld, new, orig)
-        if mode is not None:
-            st.session_state[f"{key}_ticks"] = set(ed.loc[ed["Add to pay"], "Job"])
-        st.session_state["ov_ver"] = st.session_state.get("ov_ver", 0) + 1
-        st.rerun()
-    if mode is not None:
-        pk = ed[ed["Add to pay"]]
-        st.session_state[f"{key}_live"] = set(pk["Job"])
-        st.caption(f"{len(pk)} jobs ticked, total {pk['Amount to pay (editable)'].sum():,.2f} · total waiting in the Review tab: {len(STAGED)} payments.")
-        if st.button("Add ticked jobs to pay", type="primary", key=key + "_add"):
-            for jn in byjob:
-                STAGED.pop(f"{jn}|{mode}", None)
-            for _, x in pk.iterrows():
-                jn, r = x["Job"], byjob[x["Job"]]
-                amt, sug = float(x["Amount to pay (editable)"]), float(x["Suggested"])
-                base = {"name": r["job_name"], "saler": r["salesperson"], "job": jn, "kind": mode, "amount": amt, "suggested": sug,
-                        "note": "; ".join(x_ for x_ in ("manually adjusted" if abs(amt - sug) > 0.005 else "", c.manual_note(r["manual"]),
-                                          early_reason(r, mode, final_min, tol)) if x_),
-                        "label": KIND_NAME[mode]}
-                if mode == c.PREPAID:
-                    base["detail"] = {"contract": r["contract"], "rate": r["rate"], "pct": r["pct"], "suggested": sug}
-                else:
-                    vals = {k: r["calc"][k] for k in FIN_MAP.values()}
-                    vals["balance"] = amt
-                    base["detail"] = {**vals, "contract": r["contract"], "suggested": sug}
-                STAGED[f"{jn}|{mode}"] = base
-            st.session_state.pop(f"{key}_ticks", None)
-            st.session_state["flash"] = [f"Added {len(pk)} jobs to the waiting list. Go to the Review tab to confirm before paying."]
-            st.rerun()
-    want = list(ed.loc[ed["Detail"], "Job"])
-    for jn in want[:5]:
-        with st.expander(f"Detail · {jn} · {byjob[jn]['job_name']}", expanded=True):
-            show_job_detail(jn, invoices=True)
-    if len(want) > 5:
-        st.caption(f"Detail is shown for the first 5 of {len(want)} ticked jobs.")
-
-
-def overview_page():
-    rows = list(ov)                                           # already filtered by Salesperson + exclusions
-    if FILT is not None:
-        have = {r["job_no"] for r in _all}
-        rows = [r for r in rows if r["job_no"] in FILT]
-        miss = sorted(FILT - have)
-        _scope = f"paid {c.cycle_label(inv_cycle)}" if (inv_cycle != "ALL" and INV_CYCLES) else "in the invoice file"
-        st.markdown(f"**Invoice payments {_scope}: {len(FILT)} jobs → {len(FILT) - len(miss)} matched in Jobsites"
-                    f"{', ' + str(len(miss)) + ' not matched' if miss else ''}.**")
-        if miss:
-            with st.expander(f"{len(miss)} jobs of the invoice file are not in Jobsites"):
-                st.write(", ".join(miss))
-    else:
-        st.caption("All jobs are shown (no invoice file, or the 'Invoice filter' switch above is off).")
-    under = [r for r in rows if r["state"] == "WAITING"]
-    half = [r for r in rows if r["state"] in ("READY_50", "MISSED_50") or (r["state"] == "READY_FINAL" and r["prepaid_amount"] is None)]
-    fin = [r for r in rows if r["state"] == "READY_FINAL"]
-    for lst, kind in ((half, c.PREPAID), (fin, c.FINAL)):     # jobs added by hand from Search
-        have_ = {r["job_no"] for r in lst}
-        for r in _all:
-            jn_ = r["job_no"]
-            if (jn_, kind) not in PINNED or jn_ in have_ or pay_list_block(r, kind) is not None:
-                continue
-            if kind == c.PREPAID:                      # below the normal level: the amounts are not computed yet, same formulas
-                sg = c.prepay_amount(r["contract"], r["rate"])
-                lst.append({**r, "suggested": sg, "prepay_suggested": sg})
-            else:
-                calc = r["calc"] or c.final_calc(r["received"], r["rate"], c.deducted_change_orders(conn, jn_, r["salesperson"]),
-                                                 c.paid_total(conn, jn_))
-                lst.append({**r, "calc": calc, "suggested": calc["balance"]})
-    other = [r for r in rows if r["state"] in ("PREPAID", "FINAL_PAID", "NO_INVOICE")]
-    st.caption(f"Under 50%: {len(under)} · 50% or more, waiting to add to pay: {len(half)} · Final waiting to add to pay: {len(fin)} · other: {len(other)}")
-    st.caption("You can edit Contract Price, Received and Rate directly in the tables (Rate as a decimal: 0.10 = 10%). "
-               "The edit is kept, and noted on the payment in History.")
-    ov_table("1. Under 50% (progress only)", under, None, "ov_t1")
-    st.divider()
-    ov_table("2. 50% or more, waiting to Add to pay", half, c.PREPAID, "ov_t2",
-             "Jobs at ~50% (within tolerance) and jobs past 50% that have not been paid. Tick 'Add to pay', then press the button below the table.")
-    st.divider()
-    ov_table("3. Final, waiting to Add to pay", fin, c.FINAL, "ov_t3",
-             "Jobs that reached 100% (a job whose 50% was never paid is here too, with Paid Portion 0). Tick 'Add to pay', then press the button below the table.")
-    co_ignore_box(fin, "ov_coi")
-    if PINNED:
-        with st.expander(f"Jobs added from Search ({len(PINNED)})"):
-            for jn_, kind in sorted(PINNED):
-                a1, a2 = st.columns([6, 1], vertical_alignment="center")
-                a1.write(f"**{jn_}** · {KIND_NAME[kind]} table")
-                if a2.button("Remove", key=f"unpin_{jn_}_{kind}"):
-                    PINNED.discard((jn_, kind))
-                    STAGED.pop(f"{jn_}|{kind}", None)
-                    st.session_state["ov_ver"] = st.session_state.get("ov_ver", 0) + 1
-                    st.rerun()
-    manual_edits_box()
-    if other:
-        st.divider()
-        with st.expander(f"Other jobs of the invoice filter ({len(other)}): 50% paid waiting for 100%, fully paid, missing Contract Price"):
-            lab = c.WHERE_TEXT
-            _ot = pd.DataFrame([{"Job": r["job_no"], "Job name": r["job_name"], "Salesperson": r["salesperson"],
-                                        "Contract Price": r["contract"], "Received": r["received"],
-                                        "% paid": round(r["pct"] * 100, 1) if r["pct"] is not None else None,
-                                        "Progress": lab[r["state"]], "50% paid": r["prepaid_amount"], "Final paid": r["final_amount"], "Note": note_of(r["job_no"])}
-                                       for r in other])
-            _oe = st.data_editor(_ot, hide_index=True, width="stretch", key=f"ov_other_{st.session_state.get('ov_ver', 0)}",
-                                 disabled=[k for k in _ot.columns if k != "Note"],
-                                 column_config={"Note": st.column_config.TextColumn("Note", width="large")})
-            _on = [(_ot.at[i, "Job"], "" if pd.isna(_oe.at[i, "Note"]) else str(_oe.at[i, "Note"])) for i in _ot.index
-                   if (_ot.at[i, "Note"] or "") != ("" if pd.isna(_oe.at[i, "Note"]) else str(_oe.at[i, "Note"]))]
-            for jn_, txt in _on:
-                c.set_note(data_dir, S, jn_, txt)
-            if _on:
-                st.session_state["ov_ver"] = st.session_state.get("ov_ver", 0) + 1
-                st.rerun()
-
-
 def manual_edits_box():
     ov_ = S.get("overrides") or {}
     if not ov_:
@@ -881,50 +552,6 @@ def manual_edits_box():
                 reset_manual(jn_)
                 st.session_state["ov_ver"] = st.session_state.get("ov_ver", 0) + 1
                 st.rerun()
-
-
-def confirm_page():
-    st.subheader("Review before paying")
-    if not STAGED:
-        st.info("Nothing is waiting for review. Go to the Overview tab, tick 'Add to pay' and press the button below the table.")
-        return
-    rec_cycle, paid_date = pay_target("rv")
-    st.caption("To change an amount, go back to Overview.")
-    view = pd.DataFrame([{"Confirm": True, "Type": v["label"], "Job": v["job"], "Job name": v["name"], "Salesperson": v["saler"],
-                          "Suggested": v["suggested"], "Amount": v["amount"], "Note": v["note"], "_k": k} for k, v in STAGED.items()])
-    fmt = {k: st.column_config.NumberColumn(k, format="%.2f") for k in ("Suggested", "Amount")}
-    ed = st.data_editor(view, key=f"cf_ed_{len(STAGED)}", hide_index=True, width="stretch", column_config={**fmt, "_k": None},
-                        disabled=[x for x in view.columns if x != "Confirm"])
-    ok = ed[ed["Confirm"]]
-    g = ok.groupby(["Salesperson", "Type"])["Amount"].sum().reset_index()
-    st.dataframe(g, hide_index=True, width="stretch", column_config={"Amount": st.column_config.NumberColumn(format="%.2f")})
-    st.markdown(f"**Total {len(ok)} payments: {ok['Amount'].sum():,.2f}**")
-    both = sorted({v["job"] for k, v in STAGED.items() if v["kind"] == c.PREPAID and f"{v['job']}|{c.FINAL}" in STAGED
-                   and ((ok["Job"] == v["job"]).sum() > 1)})
-    if both:
-        st.error("These jobs are ticked for BOTH 50% and Final: " + ", ".join(both) + ". Paying both would pay the commission twice "
-                 "(the Final does not know about a 50% paid in the same batch). Untick one of them.")
-    sure = st.checkbox("I have checked the payments above", key=f"cf_sure_{len(STAGED)}")   # key changes with the list -> tick resets
-    c1, c2, c3 = st.columns(3)
-    if c1.button("Move to history (paid)", type="primary", disabled=not sure or ok.empty or bool(both), key="cf_ok"):
-        msgs = []
-        for _, x in ok.sort_values("Type", key=lambda s: s.map({"50%": 0, "Final": 1})).iterrows():   # 50% before Final
-            v = STAGED[x["_k"]]
-            try:
-                c.record_payout(conn, v["job"], v["kind"], float(v["amount"]), rec_cycle, v["note"], v["detail"], paid_date=paid_date)
-                msgs.append(f"{v['job']} ({v['label']}): recorded {float(v['amount']):,.2f}")
-                STAGED.pop(x["_k"], None)
-            except ValueError as e:
-                msgs.append(str(e))
-        st.session_state["flash"] = msgs
-        st.rerun()
-    if c2.button("Remove unticked rows from the waiting list", key="cf_drop"):
-        for k in ed[~ed["Confirm"]]["_k"]:
-            STAGED.pop(k, None)
-        st.rerun()
-    if c3.button("Clear the waiting list", key="cf_clear"):
-        STAGED.clear()
-        st.rerun()
 
 
 def co_table(jn, sp, key):
@@ -950,13 +577,6 @@ def co_table(jn, sp, key):
         st.rerun()
 
 
-def co_breakdown(items):
-    """items: [(job_no, salesperson)] -> every change order with a Deduct tick."""
-    st.markdown("**Change order details**")
-    for jn, sp in items:
-        co_table(jn, sp, "bd")
-
-
 def invoice_table(jn):
     """Read-only list of the job's invoices with a totals row. Shown on screen only: never exported, never saved in the payment history."""
     inv = c.job_invoices(conn, jn)
@@ -973,466 +593,863 @@ def invoice_table(jn):
         st.caption("The totals include void / cancelled invoices.")
 
 
-def show_job_detail(jn, invoices=False):
-    """Everything about one job: created date, salesperson, PM, contract, % complete, change orders, invoices (Overview only), payment history."""
-    info = c.job_info(conn, jn)
-    if not info:
+
+
+def pay_list_block_or_ready(r, kind):
+    """May this job be paid as `kind`: added by hand (above 40%) or already at the normal level."""
+    if pay_list_block(r, kind) is None:
+        return True
+    if r["excluded"] or (kind == c.PREPAID and r["prepaid_amount"] is not None):
+        return False
+    return r["state"] in (("READY_50", "MISSED_50", "READY_FINAL") if kind == c.PREPAID else ("READY_FINAL",))
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# ---------- header: title · sections · search · settings
+st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+html, body, .stApp, button, input, textarea {font-family: 'IBM Plex Sans', sans-serif; font-variant-numeric: tabular-nums;}
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"], [data-testid="stHeader"], [data-testid="stToolbar"] {display:none;}
+.block-container {padding: .8rem 2.5rem 3rem; max-width: 100%;}
+h1, h2, h3 {letter-spacing: -0.3px;}
+.st-key-hdr {border-bottom: 1px solid #e6e9ee; padding-bottom: .6rem;}
+div[class*="st-key-row_"] {border-bottom: 1px solid #eef0f3; padding: .35rem 0;}
+.sub {color:#566273; font-size: .82rem; line-height: 1.35;}
+.warn {color:#8a4a0c; font-size: .82rem;}
+.num {text-align:right;}
+.hd {color:#566273; font-size:.82rem;}
+.bar {position:relative; width:100%; max-width:180px; height:6px; background:#e3e7ed; border-radius:3px; margin-top:.3rem;}
+.bar b {display:block; height:6px; background:#1f3a5f; border-radius:3px;}
+.bar i {position:absolute; left:50%; top:-4px; width:2px; height:14px; background:#c96a12;}
+.calc {background:#f4f6f9; border-radius:10px; padding:14px 18px;}
+.calc div {display:flex; justify-content:space-between; padding:2px 0;}
+.calc .tot {border-top:1px solid #d5dbe3; margin-top:6px; padding-top:8px; font-weight:600; font-size:1.25rem;}
+.st-key-paybar {background:#17202b; border-radius:12px; padding:.8rem 1.4rem; position:sticky; bottom:12px; z-index:5;}
+.st-key-paybar p {color:#fff; margin:0;}
+.st-key-paybar button {background:#fff;}
+.st-key-paybar button p {color:#17202b; font-weight:600;}
+/* two-line rows */
+div[class*="st-key-row_"], div[class*="st-key-row_"] [data-testid="stVerticalBlock"] {gap:0;}
+div[class*="st-key-row_"] [data-testid="stMarkdownContainer"], div[class*="st-key-row_"] p {margin-bottom:0;}
+div[class*="st-key-row_"] button[kind="tertiary"] {min-height:0; padding:0; font-weight:500;}
+.st-key-paybar .total {color:#fff; font-size:1.5rem; font-weight:600;}
+</style>""", unsafe_allow_html=True)
+if PREVIEW:
+    st.info("PREVIEW of the new design. It reads your Box data but never writes to Box: history, notes, settings and Excel files changed here stay in this browser only.")
+
+PAGES = ["Pay", "History", "Jobs"]
+STATUS = {"Any status": None, "Under 50%": "WAITING", "~50% reached": "READY_50", "Past 50%, unpaid": "MISSED_50",
+          "50% paid, waiting for 100%": "PREPAID", "100% reached, Final due": "READY_FINAL", "Fully paid": "FINAL_PAID", "No Contract Price": "NO_INVOICE"}
+esc = lambda v: html.escape(str(v if v not in (None, "") else "—"))
+money = lambda v: "—" if v is None else f"{v:,.2f}"
+text = lambda body, cls="": st.markdown(f'<div class="{cls}">{body}</div>', unsafe_allow_html=True)
+
+
+def clear_search():
+    st.session_state["q"] = ""
+    st.session_state["status_f"] = "Any status"
+
+
+with st.container(key="hdr"):
+    h1, h2, h3, h4, h5 = st.columns([1.9, 2.6, 3.2, 1.8, 0.6], vertical_alignment="center")
+    h1.markdown("**Commission Tracker**")
+    page = h2.segmented_control("Section", PAGES, default="Pay", key="page", label_visibility="collapsed", on_change=clear_search) or "Pay"
+    search_q = h3.text_input("Search job", placeholder="Search job, customer, salesperson, change order", label_visibility="collapsed",
+                             icon=":material/search:", key="q")
+    status_f = h4.selectbox("Status", list(STATUS), label_visibility="collapsed", key="status_f")
+    open_settings = h5.button("", icon=":material/tune:", help="Settings", key="btn_settings", width="stretch")
+
+_errs = {**_sync["errors"], **st.session_state.get("sync_err", {})}
+_hs_now = st.session_state.get("hist_status") or {}
+if _errs or _hs_now.get("status") == "error":
+    with st.container(border=True):
+        for _m in list(_errs.values()) + ([_hs_now["msg"]] if _hs_now.get("status") == "error" else []):
+            st.warning(_m)
+        e1, e2 = st.columns([1, 4])
+        e1.link_button("Open Box in the browser", boxapi.load()["urls"]["data"])
+        if e2.button("Try again", key="err_retry"):
+            st.session_state.pop("sync_err", None)
+            persist(sigs=c.sync_sources(conn, S, force=False)["sigs"])
+            st.rerun()
+
+sales = sorted({r["salesperson"] for r in conn.execute("SELECT salesperson FROM jobs") if r["salesperson"]})
+INV_CYCLES = c.invoice_cycles(conn)
+_opts = ["ALL"] + INV_CYCLES
+_want_c = S.get("invoice_cycle", "AUTO")
+who = [s for s in S["salespersons"] if s in sales]
+inv_cycle = _want_c if _want_c in _opts else (INV_CYCLES[0] if INV_CYCLES else "ALL")
+use_filter = bool(S["use_job_filter"])
+searching = bool(search_q.strip() or STATUS[status_f])
+
+if page == "Pay" and not searching:
+    f1, f2, f3, f4 = st.columns([3.4, 2.4, 2, 1.3], vertical_alignment="center")
+    f1.markdown("## Ready to pay")
+    who = f2.multiselect("Salesperson", sales, default=who, placeholder="All salespeople", label_visibility="collapsed", key="who")
+    inv_cycle = f3.selectbox("Invoice pay cycle", _opts, index=_opts.index(inv_cycle), label_visibility="collapsed", key="inv_cycle_sel",
+                             format_func=lambda x: "All pay dates" if x == "ALL" else f"Paid {c.cycle_label(x)}")
+    use_filter = f4.toggle("Invoice filter", value=use_filter, help="Only the jobs of the invoice file (inside the chosen pay cycle).")
+    persist(salespersons=who, use_job_filter=use_filter, **({"invoice_cycle": inv_cycle} if INV_CYCLES else {}))
+    if "jf" in (S.get("sigs") or {}) and not INV_CYCLES:
+        st.warning("The invoice file is loaded but no payment dates were read from it (columns Job, Date paid, Payment amount).")
+
+tol, final_min = float(S["tol"]), float(S["final_min"])
+FILT = c.invoice_jobs(conn, None if inv_cycle == "ALL" else inv_cycle) if use_filter else None
+PAID_IN = c.invoice_paid_in_cycle(conn, inv_cycle) if (use_filter and inv_cycle != "ALL" and INV_CYCLES) else {}
+EXC = set(S["excluded_jobs"])
+
+
+def overview():
+    return c.job_overview(conn, tol, final_min, None, EXC, include_excluded=True, overrides=S.get("overrides") or {})
+
+
+_all = overview()
+BY_NO = {r["job_no"]: r for r in _all}
+_want = {c.norm(x) for x in who}
+by_saler = lambda rows: [r for r in rows if not _want or c.norm(r["salesperson"]) in _want]
+
+
+# ---------- waiting list: selecting a job = adding it
+AMOUNTS = st.session_state.setdefault("amounts", {})          # hand-typed amounts {"job|kind": value}
+
+
+def ready(r, kind):
+    """The row with the numbers needed to pay it as `kind` (same formulas as core)."""
+    if kind == c.PREPAID:
+        sg = r.get("prepay_suggested")
+        if sg is None:
+            sg = c.prepay_amount(r["contract"], r["rate"])
+        return {**r, "suggested": sg}
+    calc = r["calc"] or c.final_calc(r["received"], r["rate"], c.deducted_change_orders(conn, r["job_no"], r["salesperson"]), c.paid_total(conn, r["job_no"]))
+    return {**r, "calc": calc, "suggested": calc["balance"]}
+
+
+def stage(jn, kind):
+    r = ready(BY_NO[jn], kind)
+    key = f"{jn}|{kind}"
+    sug = r["suggested"]
+    amt = AMOUNTS.get(key, sug)
+    base = {"name": r["job_name"], "saler": r["salesperson"], "job": jn, "kind": kind, "amount": float(amt), "suggested": float(sug),
+            "note": "; ".join(x for x in ("manually adjusted" if abs(amt - sug) > 0.005 else "", c.manual_note(r["manual"]),
+                                          early_reason(r, kind, final_min, tol)) if x),
+            "label": KIND_NAME[kind]}
+    if kind == c.PREPAID:
+        base["detail"] = {"contract": r["contract"], "rate": r["rate"], "pct": r["pct"], "suggested": sug}
+    else:
+        vals = {k: r["calc"][k] for k in FIN_MAP.values()}
+        vals["balance"] = amt
+        base["detail"] = {**vals, "contract": r["contract"], "suggested": sug}
+    STAGED[key] = base
+
+
+def unstage(jn, kind):
+    STAGED.pop(f"{jn}|{kind}", None)
+    AMOUNTS.pop(f"{jn}|{kind}", None)
+
+
+def toggle_stage(jn, kind, wkey):
+    stage(jn, kind) if st.session_state[wkey] else unstage(jn, kind)
+
+
+def add_job(jn, kind):
+    """Button: add by hand (above 40% paid). It stays in the list even when the filters would hide it."""
+    PINNED.add((jn, kind))
+    stage(jn, kind)
+
+
+if "_stage_after" in st.session_state:                           # asked from the job drawer, done with the recalculated numbers
+    _j, _k = st.session_state.pop("_stage_after")
+    PINNED.add((_j, _k))
+    STAGED[f"{_j}|{_k}"] = {}
+for _key in list(STAGED):                                        # waiting amounts always follow the current numbers
+    _j, _k = _key.split("|", 1)
+    if _j in BY_NO and pay_list_block_or_ready(BY_NO[_j], _k):
+        stage(_j, _k)
+    else:
+        STAGED.pop(_key)
+
+
+# ---------- job drawer
+def open_job(jn, kind=None):
+    for k in list(st.session_state):
+        if str(k).startswith("jd_"):
+            del st.session_state[k]
+    st.session_state["_open_job"] = (jn, kind)
+
+
+@st.dialog("Job detail", width="large", on_dismiss="rerun")
+def job_dialog(jn, kind):
+    r, info = BY_NO.get(jn), c.job_info(conn, jn)
+    if not r or not info:
         st.warning("No data found for this job.")
         return
-    dash = lambda v: v if v not in (None, "") else "—"
-    money = lambda v: f"{v:,.2f}" if isinstance(v, (int, float)) else "—"
-    con, rec = info["contract"], info["received"]
-    st.markdown(f"### {info['job_no']} · {dash(info['job_name'])}")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Project created", dash(info["created_date"]))
-    c2.metric("Salesperson", dash(info["salesperson"]))
-    c3.metric("Project Manager", dash(info["project_manager"]))
-    c1.metric("Contract Price", money(con))
-    c2.metric("Payments Received", money(rec))
-    c3.metric("% complete", f"{rec / con * 100:.1f}%" if con and rec is not None else "—")
-    st.caption(f"Job type: {dash(info['job_type'])} · Status: {dash(info['status'])} · "
-               f"Amount Invoiced: {money(info['invoiced'])} · Rate: {info['rate']:.0%}")
-    if not info["created_date"]:
-        st.caption("No project created date yet: upload Jobsites.xlsx again (the newer export has a Created column).")
-    st.markdown("**Change Orders**")
-    co_table(info["job_no"], info["salesperson"], "jd")
-    if any(not x["created_date"] for x in info["change_orders"]):
-        st.caption("Some CO dates are missing: the ChangeOrders file may be older than its latest export.")
-    if invoices:
-        st.markdown("**Invoices**")
-        invoice_table(info["job_no"])
-    st.markdown("**Payment history**")
-    if info["payouts"]:
-        st.dataframe(pd.DataFrame([{"Type": x["kind"], "Amount": x["amount"], "Paid date": dash(x["paid_date"]), "Cycle": label(x["cycle"]),
-                                    "Note": x["note"], "Recorded at": x["created_at"]} for x in info["payouts"]]),
-                     hide_index=True, width="stretch", column_config={"Amount": st.column_config.NumberColumn(format="%.2f")})
-    else:
-        st.caption("Nothing paid yet.")
+    st.markdown(f"### {r['job_name'] or jn}")
+    text(f"{esc(jn)} · {esc(r['salesperson'])} · PM {esc(info['project_manager'])} · {esc(info['status'])} · created {esc(info['created_date'])}", "sub")
 
+    kinds = [k for k in (c.PREPAID, c.FINAL) if pay_list_block_or_ready(r, k)]
+    if kind not in kinds:
+        kind = (c.FINAL if r["state"] == "READY_FINAL" and c.FINAL in kinds else kinds[0]) if kinds else None
+    if len(kinds) > 1:
+        kind = st.radio("Pay as", kinds, index=kinds.index(kind), format_func=KIND_NAME.get, horizontal=True, key="jd_kind")
 
-def job_detail_panel(rows, key):
-    """Row-selectable table (click a row) -> shows that job's details below."""
-    st.divider()
-    st.markdown("**Job details** — click a row to view")
-    pick = pd.DataFrame({"Job": [r["job_no"] for r in rows], "Customer": [r["job_name"] for r in rows],
-                         "Sales": [r["salesperson"] for r in rows]})
-    ev = st.dataframe(pick, key=key, on_select="rerun", selection_mode="single-row", hide_index=True, width="stretch")
-    sel = ev.selection.rows
-    if not sel:
-        st.caption("No row selected.")
-        return
-    show_job_detail(rows[sel[0]]["job_no"])
-
-
-def add_from_search(found):
-    """Put one of the jobs found into the 50% or Final table of Overview."""
-    byno = {r["job_no"]: r for r in _all}
-    opts = {f"{r['job_no']} · {r['job_name'] or ''}": byno[r["job_no"]] for r in found if r["job_no"] in byno}
-    if not opts:
-        return
-    st.markdown("**Add a found job to a pay table**")
-    s1, s2, s3 = st.columns([4, 1.5, 1.5], vertical_alignment="center")
-    pick = s1.selectbox("Job to add", list(opts), index=0 if len(opts) == 1 else None, placeholder="Pick a job…",
-                        label_visibility="collapsed", key="sr_pick")
-    if not pick:
-        return
-    r = opts[pick]
-    jn, notes = r["job_no"], []
-    for col, kind in ((s2, c.PREPAID), (s3, c.FINAL)):
-        why = pay_list_block(r, kind)
-        if why:
-            notes.append(f"{KIND_NAME[kind]}: {why}.")
-        if col.button(f"Add to {KIND_NAME[kind]} list", key=f"sr_add_{kind}", disabled=bool(why), width="stretch"):
-            PINNED.add((jn, kind))
-            for k_, t in PIN_TABLE.items():                       # keep what is already ticked, tick the added job
-                st.session_state[f"{t}_ticks"] = st.session_state.get(f"{t}_live", set()) | ({jn} if k_ == kind else set())
-            st.session_state["ov_ver"] = st.session_state.get("ov_ver", 0) + 1
-            st.session_state["flash"] = [f"Job {jn} is now ticked in the {KIND_NAME[kind]} table of Overview. "
-                                         "Press 'Add ticked jobs to pay' below that table."]
+    st.markdown("**Numbers**")
+    n1, n2, n3 = st.columns([2, 2, 1.3])
+    contract = n1.number_input("Contract Price", value=None if r["contract"] is None else float(r["contract"]), step=100.0, format="%.2f", key="jd_con")
+    received = n2.number_input("Received", value=None if r["received"] is None else float(r["received"]), step=100.0, format="%.2f", key="jd_rec")
+    rate = n3.number_input("Rate (%)", value=float(r["rate"]) * 100, step=0.5, format="%.2f", key="jd_rate") / 100
+    if r["manual"]:
+        text(esc(c.manual_note(r["manual"])) + ". Noted on the payment in History.", "warn")
+        if st.button("Reset to file values", key="jd_reset"):
+            reset_manual(jn)
+            open_job(jn, kind)
             st.rerun()
-    if notes:
-        st.caption(" ".join(notes))
-    early = [KIND_NAME[k] for k in (c.PREPAID, c.FINAL) if not pay_list_block(r, k) and early_reason(r, k, final_min, tol)]
-    if early:
-        st.warning(f"Job {jn} is only {r['pct']:.1%} paid: adding it to the {' / '.join(early)} list pays early. "
-                   "An early Final is calculated on the money received so far and can come out negative; "
-                   "later payments then show in CO adjustments.")
 
+    st.markdown("**Change orders**")
+    det = c.change_order_detail(conn, jn, r["salesperson"])
+    ignored = c.co_ignored(conn, jn, r["salesperson"])
+    ticks, co_sum = {}, 0.0
+    if not det:
+        st.caption("This job has no change orders.")
+    for i, x in enumerate(det):
+        a, b = st.columns([5, 1.3], vertical_alignment="center")
+        on = a.checkbox(f"CO {x['co_id']} · {x['title'] or ''}", value=bool(x["deduct"]), disabled=not x["eligible"], key=f"jd_co_{i}")
+        text(f"{esc(x['status'])} · by {esc(x['created_by'])} · {esc(x['treatment'])}", "sub")
+        b.markdown(f'<div class="num">{money(x["total_price"])}</div>', unsafe_allow_html=True)
+        if x["eligible"]:
+            ticks[x["co_id"]] = (bool(x["deduct"]), on)
+            co_sum += (x["total_price"] or 0.0) if on else 0.0
+    always = st.checkbox("Always remove change orders for this job and salesperson", value=ignored, key="jd_ign") if det else ignored
+    if always:
+        co_sum = 0.0
+    if ignored and not always:
+        st.caption("Press Save to bring the change orders back into the calculation.")
 
-def search_results():
-    _res = c.search_jobs(conn, search_q, tol, final_min, EXC, match_all=bool(STATUS[status_f]))
-    if STATUS[status_f]:
-        _res = [r for r in _res if r['state'] == STATUS[status_f]]
-    st.markdown(f"#### Search results: {len(_res)} jobs")
-    if not _res:
-        st.caption("No jobs found.")
-    else:
-        _dash = lambda v: v if v not in (None, "") else "—"
-        _pay = lambda p: (f"{p['amount']:,.2f} · {label(p['cycle'])} · paid {_dash(p.get('paid_date'))}" if p else "not paid")
-        _by_cycle = {cy: c.invoice_paid_in_cycle(conn, cy) for cy in INV_CYCLES}      # INV_CYCLES is newest first
-        def _shown(r):
-            """Is this job shown in the Overview tables, and if not, why."""
-            if r["state"] not in ("READY_50", "MISSED_50", "READY_FINAL"):
-                return "—"
-            why = []
-            if r["job_no"] in EXC:
-                why.append("excluded")
-            if _want and c.norm(r["salesperson"]) not in _want:
-                why.append("Salesperson filter in the sidebar")
-            if use_filter and FILT is not None and r["job_no"] not in FILT:
-                why.append(cycle_reason(r["job_no"], inv_cycle, _by_cycle))
-            return "Yes" if not why else "NO, hidden because: " + "; ".join(why)
+    paid = c.paid_total(conn, jn)
+    sug = None
+    if kind == c.FINAL and received is not None:
+        k = c.final_calc(received, rate, co_sum, paid)
+        sug = k["balance"]
+        lines = [("Final Payment (received)", money(k["final_payment"])), (f"Sales Tax ({c.TAX_RATE:.0%})", "− " + money(k["tax"])),
+                 ("Change Orders", "− " + money(k["change_orders"])), ("Net Contract", money(k["net"])), ("Rate", f"{rate:.2%}"),
+                 ("Total Commission", money(k["total_commission"])), ("Paid Portion", "− " + money(k["already_paid"]))]
+    elif kind == c.PREPAID and contract is not None:
+        sug = c.prepay_amount(contract, rate)
+        lines = [("Contract Price", money(contract)), ("Rate", f"{rate:.2%}"), ("50% of the commission", money(sug))]
+    if sug is not None:
+        text("".join(f"<div><span>{a}</span><span>{b}</span></div>" for a, b in lines)
+             + f'<div class="tot"><span>Suggested to pay</span><span>{money(sug)}</span></div>', "calc")
+        key = f"{jn}|{kind}"
+        other = st.checkbox("Pay a different amount", value=key in AMOUNTS, key=f"jd_other_{kind}")
+        amount = st.number_input("Amount to pay", value=float(AMOUNTS.get(key, sug)), step=1.0, format="%.2f", key=f"jd_amt_{kind}") if other else None
+    note = st.text_input("Note", value=note_of(jn), key="jd_note")
 
-        st.dataframe(pd.DataFrame([{"Job": r["job_no"], "Job name": _dash(r["job_name"]), "Saler": _dash(r["salesperson"]),
-                                    "% paid": round(r["pct"] * 100, 1) if r["pct"] is not None else None,
-                                    "Status": r["where"], "Shown in Overview?": _shown(r),
-                                    "50% paid": _pay(r["prepaid"]), "Final paid": _pay(r["final"])}
-                                   for r in _res[:200]]), hide_index=True, width="stretch",
-                     column_config={"Shown in Overview?": st.column_config.TextColumn("Shown in Overview?", width="large")})
-        if len(_res) > 200:
-            st.caption(f"Showing the first 200 of {len(_res)} results; type something more specific.")
-        _hidden = [r for r in _res[:5] if _shown(r).startswith("NO")]
-        for r in _hidden:                                   # full text under the table: a long reason is cut off inside a cell
-            st.info(f"{r['job_no']}: {_shown(r)}")
-        add_from_search(_res[:200])
-        _cos = [(r["job_no"], r["salesperson"]) for r in _res[:20]]
-        _det = [d for jn, sp in _cos for d in c.change_order_detail(conn, jn, sp)]
-        if _det:
-            st.markdown("**Change orders of the jobs found**" + (" (first 20 jobs)" if len(_res) > 20 else ""))
-            st.dataframe(pd.DataFrame(_det).rename(columns={"job_no": "Job", "co_id": "CO", "title": "Title", "total_price": "Total price",
-                                                            "status": "Status", "created_by": "Created by", "treatment": "Treatment"}),
-                         hide_index=True, width="stretch", column_config={"Total price": st.column_config.NumberColumn(format="%.2f")})
+    def save():
+        o_rate = (r["manual"].get("rate") or {}).get("orig", r["rate"])
+        for fld, new, cur, orig in (("contract", contract, r["contract"], r.get("contract_file")),
+                                    ("received", received, r["received"], r.get("received_file")), ("rate", rate, r["rate"], o_rate)):
+            if new is not None and (cur is None or abs(new - cur) > 1e-9):
+                save_manual(jn, fld, new, orig)
+        for co_id, (was, now_) in ticks.items():
+            if was != now_:
+                c.set_co_skip(conn, jn, co_id, not now_)
+        if always != ignored:
+            c.set_co_ignore(conn, jn, r["salesperson"], always)
+        if note != note_of(jn):
+            c.set_note(data_dir, S, jn, note)
+
+    b1, b2 = st.columns(2)
+    if sug is not None and b1.button(f"Save and add to {KIND_NAME[kind]} pay", type="primary", key="jd_add", width="stretch"):
+        save()
+        if amount is None:
+            AMOUNTS.pop(f"{jn}|{kind}", None)
         else:
-            st.caption("The jobs found have no change orders.")
-    st.divider()
-
-
-
-if search_q.strip() or STATUS[status_f]:
-    search_results()
-
-if page == "Overview":
-    overview_page()
-if page == "Review":
-    confirm_page()
-if page == "CO adjustments":
-    adj = c.adjustments(conn, who, EXC)
-    if adj:
-        st.dataframe(pd.DataFrame([{"Job": x["job_no"], "Sales": x["salesperson"],
-                                    "Final Payment": x["calc"]["final_payment"], "Sales Tax": x["calc"]["tax"],
-                                    "Previous deduct CO": x["prev_change_orders"],
-                                    "Change Orders Net out": x["calc"]["change_orders"], "Net Contract": x["calc"]["net"],
-                                    "Rate": x["calc"]["rate"], "Total Commission": x["calc"]["total_commission"],
-                                    "Paid Portion (paid so far)": x["calc"]["already_paid"],
-                                    "Balance (+ pay more / − take back)": x["delta"]} for x in adj]),
-                     hide_index=True, width="stretch")
-        job_detail_panel([{"job_no": x["job_no"], "job_name": (c.job_info(conn, x["job_no"]) or {}).get("job_name"),
-                           "salesperson": x["salesperson"]} for x in adj], "sel_adj")
-        co_ignore_box([{"job_no": x["job_no"], "salesperson": x["salesperson"]} for x in adj], "adj_coi")
-        jn = st.selectbox("Job", [x["job_no"] for x in adj])
-        d0 = next(x for x in adj if x["job_no"] == jn)
-        co_breakdown([(jn, d0["salesperson"])])
-        rec_cycle, paid_date = pay_target("adj")
-        amt = st.number_input("Adjustment amount (editable)", value=round(float(d0["delta"]), 2), step=1.0, format="%.2f")
-        if st.button("Record adjustment"):
-            c.record_payout(conn, jn, c.ADJUST, amt, rec_cycle, "CO adjustment",
-                            {**d0["calc"], "suggested": d0["delta"]}, paid_date=paid_date)
-            st.session_state["flash"] = [f"{jn}: recorded {amt:,.2f}"]
-            st.rerun()
-    else:
-        st.info("No adjustments.")
-if page == "History":
-    t_ov, t_ex, t_im = st.tabs(["Overview", "Export", "Import"])
-    with t_ex:
-        st.markdown("#### History (app)")
-        st.caption("Export saves the whole payment history (payments, reverted payments and the 'remove change orders' choices) into one file. "
-                   "Copy that file to the other computer and import it there. Importing normally only ADDS what is missing (it never overwrites or deletes); "
-                   "tick 'Replace the whole history' to delete the current history and use the file instead. A backup of the current history is made first either way. Importing the same file twice is safe.")
-        inc_set = st.checkbox("Also include settings (excluded jobs)", value=True, key="exp_set")
-        bundle = c.export_bundle(conn, {"excluded_jobs": S["excluded_jobs"]} if inc_set else {})
-        st.download_button(f"Export history ({len(bundle['payouts'])} payments)", data=json.dumps(bundle, ensure_ascii=False, indent=1),
-                           file_name=f"commission_history_{date.today():%Y%m%d}.json", mime="application/json", key="exp_btn")
-
-        st.divider()
-        st.markdown("#### History pay by cycle")
-        _ec_all = [x for x in CYCLES if c.payouts_for(conn, x)] or CYCLES
-        _ec_def = c.latest_cycle(conn)
-        ecyc = st.selectbox("Pay cycle", _ec_all, index=_ec_all.index(_ec_def) if _ec_def in _ec_all else 0, format_func=label, key="exp_cycle")
-        st.caption("An Overview sheet, one sheet per salesperson for the pay cycle chosen here, then an Other transactions sheet with the payments of all other cycles.")
-        if ecyc is None:
-            st.button("Export to Excel", disabled=True, key="exp_dis", width="stretch")
-            st.caption("Choose a cycle first.")
-        elif not c.payouts_for(conn, ecyc):
-            st.button("Export to Excel", disabled=True, key="exp_dis2", width="stretch")
-            st.caption(f"Nothing was paid in {label(ecyc)}.")
+            AMOUNTS[f"{jn}|{kind}"] = amount
+        st.session_state["_stage_after"] = (jn, kind)
+        st.session_state["flash"] = [f"Job {jn} added to the {KIND_NAME[kind]} payments."]
+        st.rerun()
+    if b2.button("Save only", key="jd_save", width="stretch"):
+        save()
+        st.session_state["flash"] = [f"Job {jn} saved."]
+        st.rerun()
+    for k_ in (c.PREPAID, c.FINAL):
+        why = pay_list_block(r, k_)
+        if why and k_ not in kinds:
+            st.caption(f"{KIND_NAME[k_]}: {why}.")
+    with st.expander("Invoices (view only)"):
+        invoice_table(jn)
+    with st.expander("Payment history"):
+        if info["payouts"]:
+            st.dataframe(pd.DataFrame([{"Type": x["kind"], "Amount": x["amount"], "Paid date": x["paid_date"] or "—", "Cycle": label(x["cycle"]),
+                                        "Note": x["note"]} for x in info["payouts"]]), hide_index=True, width="stretch")
         else:
-            from commission.exporter import build_cycle_workbook
-            st.download_button("Export to Excel", data=build_cycle_workbook(conn, ecyc), key=f"exp_{ecyc}",
-                               file_name=f"Commission_Statement_{ecyc}.xlsx", width="stretch", type="primary",
-                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            st.caption("Includes every salesperson of the cycle (the salesperson filter is not applied).")
+            st.caption("Nothing paid yet.")
 
-        st.divider()
-        st.markdown("#### Sales report (by quarter)")
-        st.caption("Summary, open jobs, finished jobs and one sheet per closing quarter, like the manual Sales Summary. "
-                   "Closing quarter / month = date of the last invoice payment (Date paid); every approved change order has its own column.")
-        if not _all:
-            st.caption("Load Jobsites first (⚙ Settings).")
-        else:
-            if not c.has_invoice_dates(conn):
-                st.warning("No invoice file with Date paid is loaded, so closed jobs have no closing quarter. Add the Invoice Payments file in ⚙ Settings.")
-            _ys = sorted({x["final_date"][:4] for x in c.sales_report_rows(conn, final_min) if x["final_date"]}, reverse=True)
-            yr = st.selectbox("Year", ["All years"] + _ys, key="sr_year")
-            from commission.exporter import build_sales_report
-            _k = f"sr_{yr}"
-            if st.button("Prepare sales report", key=f"srb_{yr}", width="stretch"):       # built on click only (it takes a few seconds)
-                st.session_state["sr_bytes"] = (_k, build_sales_report(conn, None if yr == "All years" else int(yr), final_min))
-            _sb = st.session_state.get("sr_bytes")
-            if _sb and _sb[0] == _k:
-                st.download_button("Download sales report (.xlsx)", data=_sb[1], key=f"sr_dl_{yr}",
-                                   file_name=f"Sales_Report_{'All' if yr == 'All years' else yr}_{date.today():%Y%m%d}.xlsx",
-                                   width="stretch", type="primary", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    with t_im:
-        st.markdown("#### Import a history file")
-        st.caption("Replace mode overwrites the whole history on this computer with the file; the history file in the Box folder is then overwritten too (automatic sync).")
-        hf2 = st.file_uploader("History file to import (.json)", type="json", key="imp_file")
-        if hf2:
+
+# ---------- review drawer
+@st.dialog("Review payments", width="large", on_dismiss="rerun")
+def review_dialog():
+    if not STAGED:
+        st.info("Nothing is waiting for review.")
+        return
+    for key, v in list(STAGED.items()):
+        a, b, d = st.columns([4, 1.5, 1], vertical_alignment="center")
+        with a:
+            text(f"<b>{esc(v['name'])}</b>", "")
+            text(f"{esc(v['job'])} · {esc(v['saler'])}, {v['label']} payment" + (f" · {esc(v['note'])}" if v["note"] else ""), "sub")
+            if v["kind"] == c.FINAL:
+                k = v["detail"]
+                text(f"Received {money(k['final_payment'])} − tax {money(k['tax'])} − change orders {money(k['change_orders'])} = {money(k['net'])}; "
+                     f"× {k['rate']:.0%} = {money(k['total_commission'])}, less {money(k['already_paid'])} paid", "sub")
+        b.markdown(f'<div class="num"><b>{money(v["amount"])}</b></div>', unsafe_allow_html=True)
+        if d.button("Remove", key=f"rv_rm_{key}", type="tertiary"):
+            unstage(v["job"], v["kind"])
+            st.rerun(scope="fragment")
+    by = {}
+    for v in STAGED.values():
+        by[v["saler"] or "(no salesperson)"] = by.get(v["saler"] or "(no salesperson)", 0.0) + v["amount"]
+    text("".join(f"<div><span>{esc(k)}</span><span>{money(a)}</span></div>" for k, a in sorted(by.items()))
+         + f'<div class="tot"><span>Total ({len(STAGED)})</span><span>{money(sum(by.values()))}</span></div>', "calc")
+    rec_cycle, paid_date = pay_target("rv")
+    both = sorted({v["job"] for v in STAGED.values() if v["kind"] == c.PREPAID and f"{v['job']}|{c.FINAL}" in STAGED})
+    if both:
+        st.error("These jobs are selected for BOTH 50% and Final: " + ", ".join(both) + ". Paying both would pay the commission twice. Remove one of them.")
+    sure = st.checkbox("I have checked these payments", key=f"cf_sure_{len(STAGED)}")
+    a, b = st.columns([3, 1])
+    if a.button("Move to history (paid)", type="primary", disabled=not sure or bool(both), key="cf_ok", width="stretch"):
+        msgs = []
+        for key, v in sorted(STAGED.items(), key=lambda kv: kv[1]["label"] != "50%"):          # 50% before Final
             try:
-                bun = json.loads(hf2.getvalue().decode("utf-8"))
-                pvw = c.preview_bundle(conn, bun)
-            except (ValueError, KeyError, UnicodeDecodeError) as e:
-                bun, pvw = None, None
-                st.error(f"Cannot read this file: {e}")
-            if pvw:
-                st.caption(f"File exported at {pvw['exported_at']}: {pvw['new']} new payments · {pvw['same']} already here · "
-                           f"{len(pvw['conflicts'])} conflicts (same job and type but a different amount; these are skipped) · "
-                           f"{pvw['co_ignore_new']} new 'remove change orders' choices · {pvw['reverted_total']} reverted payments in the file.")
-                if pvw["conflicts"]:
-                    st.warning("Conflicts are NOT imported: " + ", ".join(f"{x['job_no']} ({x['kind']} {x['amount']:,.2f})" for x in pvw["conflicts"][:20]))
-                st.dataframe(pd.DataFrame(pvw["rows"]), hide_index=True, width="stretch",
-                             column_config={"Amount": st.column_config.NumberColumn(format="%.2f")})
-                n_old = conn.execute("SELECT COUNT(*) FROM hist.payouts").fetchone()[0]
-                rep = st.checkbox(f"Replace the whole history on this computer with this file (deletes the {n_old} payments here first; a backup is made)",
-                                  value=True, key="imp_replace")
-                rep_ok = (not rep) or st.checkbox("Yes, delete the current history and use this file instead", key="imp_replace2")
-                if st.button("Replace history with this file" if rep else "Import into this computer", type="primary", key="imp_btn", disabled=not rep_ok):
-                    if rep:                                                  # replace = the file becomes the WHOLE history, change-order choices included
-                        conn.execute("DELETE FROM hist.co_ignore"); conn.execute("DELETE FROM hist.co_skip")
-                    res = c.import_bundle(conn, bun, replace=rep)
-                    msgs = [(f"Deleted {res['removed']} old payments. " if rep else "") +
-                            f"Imported {res['added']} payments, skipped {res['skipped']}, added {res['reverted_added']} reverted payments. Backup: {res['backup']}"]
-                    new_exc = sorted(set(S["excluded_jobs"]) | set((bun.get("settings") or {}).get("excluded_jobs", [])))
-                    if new_exc != sorted(S["excluded_jobs"]):
-                        persist(excluded_jobs=new_exc)
-                        msgs.append(f"Excluded jobs merged ({len(new_exc)} total).")
-                    st.session_state["flash"] = msgs
-                    st.rerun()
-        st.divider()
-        with st.expander("Import earlier payments from an Excel file (columns Paid 50% / Paid 100%)"):
-            st.caption("Column A = job no. 'Paid 100%' = Paid Portion → recorded as the Prepaid 50% already paid. "
-                       "A job in the file means Final was also paid: the Final amount is NOT taken from the file; the app calculates it as usual "
-                       "(Balance = Total Commission − Paid Portion, from Jobsites and ChangeOrders). "
-                       "Column 'Paid 50%' is only used to infer the rate (2× Paid Portion = 10%, 4× = 5%). "
-                       "Jobs not yet in Jobsites: Prepaid is recorded first; Final is recorded after you upload Jobsites and import the same file again. "
-                       "Payments already in the history are always skipped, never overwritten.")
-            hf = st.file_uploader("Paid file (xlsx)", type="xlsx", key="f_hist")
-            hcyc = st.selectbox("Which cycle should these payments go to?", CYCLES, index=None, placeholder="Pick a cycle…",
-                                format_func=label, key="c_hist")
-            hdate = st.date_input("Actual paid date (optional)", value=None, key="d_hist")
-            if hf:
-                try:
-                    items = c.read_paid_history(save_upload(hf))
-                except ValueError as e:
-                    items = []
-                    st.error(str(e))
-                if items:
-                    pv = c.preview_import(conn, items)
-                    prev = pd.DataFrame([{"Job": x["job_no"], "Name in file": x["label"],
-                                          "Prepaid (Paid Portion)": x["paid_portion"], "Inferred rate": x["rate"],
-                                          "Final (auto)": x["final"], "In Jobsites": x["in_jobsites"],
-                                          "Has Prepaid": x["has_prepaid"], "Has Final": x["has_final"]} for x in pv])
-                    st.dataframe(prev, hide_index=True, width="stretch")
-                    st.caption(f"{len(pv)} jobs · total Prepaid {prev['Prepaid (Paid Portion)'].sum():,.2f} · "
-                               f"total auto Final {prev['Final (auto)'].sum():,.2f} · "
-                               f"{int(prev['Final (auto)'].isna().sum())} jobs without a Final yet (missing Jobsites) · "
-                               f"{int((prev['Inferred rate'].fillna(0.1).round(3) != 0.1).sum())} jobs with a rate other than 10% · "
-                               f"{int(prev['Has Prepaid'].sum())} jobs already have Prepaid (skipped)")
-                    if st.button("Write to history", disabled=not hcyc, key="b_hist"):
-                        res = c.import_paid_history(conn, items, hcyc, hf.name, hdate)
-                        st.session_state["flash"] = [f"Recorded {len(res['recorded'])} payments, skipped {len(res['skipped'])}, "
-                                                     f"{len(res['final_pending'])} jobs still without Final (missing Jobsites)."]
-                        st.rerun()
-            _n = c.imported_count(conn)
-            if _n:
-                st.divider()
-                st.caption(f"{_n} payments in the history were created by the Excel import.")
-                if st.checkbox("I want to delete the imported payments so I can import again (the app backs up first)", key="ck_undo") \
-                        and st.button("Delete imported payments", key="b_undo"):
-                    res = c.remove_imported(conn)
-                    st.session_state["flash"] = [f"Deleted {res['removed']} payments. Backup: {res['backup']}"]
-                    st.rerun()
-    with t_ov:
-        _h1, _h2 = st.columns([1, 1])
-        cyc = _h1.selectbox("Filter by cycle", [None] + CYCLES, format_func=lambda x: "(All)" if x is None else label(x))
-        who = _h2.multiselect("Salesperson", sales, placeholder="All salespersons", key="who_hist")
-        p = c.payouts_for(conn, cyc, who)
+                c.record_payout(conn, v["job"], v["kind"], float(v["amount"]), rec_cycle, v["note"], v["detail"], paid_date=paid_date)
+                msgs.append(f"{v['job']} ({v['label']}): recorded {float(v['amount']):,.2f}")
+                unstage(v["job"], v["kind"])
+                PINNED.discard((v["job"], v["kind"]))
+            except ValueError as e:
+                msgs.append(str(e))
+        st.session_state["flash"] = msgs
+        st.rerun()
+    if b.button("Clear all", key="cf_clear", width="stretch"):
+        for v in list(STAGED.values()):
+            unstage(v["job"], v["kind"])
+        st.rerun()
 
-        def hist_frame(items, cols):
-            rows = []
-            for x in items:
-                f = c.flatten_detail(x)
-                rows.append({"Cycle": label(x["cycle"]), "Paid date": x.get("paid_date"), "Type": {"PREPAID_50": "Prepaid 50%", "FINAL": "Final",
-                                                                 "ADJUST": "CO adjustment"}[x["kind"]],
-                             "Job": x["job_no"], "Customer": x["job_name"], "Sales": x["salesperson"],
-                             "Original Contract": f["contract"], "Final Payment": f["final_payment"],
-                             "Sales Tax": f["tax"], "Change Orders": f["change_orders"], "Net Contract": f["net"],
-                             "Rate": f["rate"], "Total Commission": f["total_commission"], "Paid Portion": f["already_paid"],
-                             "Card/Loan fee": f["fee"], "Paid": x["amount"], "Suggested": f["suggested"],
-                             "Note": x["note"], "Job note": note_of(x["job_no"]), "Recorded at": x["created_at"]})
-            return pd.DataFrame(rows, columns=cols) if rows else pd.DataFrame(columns=cols)
 
-        def revert_box(items, ev, key):
-            """Click a row in the table -> shows a button to revert that transaction."""
-            sel = ev.selection.rows
-            if not sel or sel[0] >= len(items):
-                st.caption("Click a row to revert that transaction if it was confirmed by mistake.")
+# ---------- Pay page
+def job_cell(col, r, kind, extra=""):
+    col.button(r["job_name"] or r["job_no"], key=f"open_{kind}_{r['job_no']}", type="tertiary", on_click=open_job, args=(r["job_no"], kind))
+    bits = [r["job_no"], r["salesperson"], r.get("status"), extra, note_of(r["job_no"])]
+    col.markdown(f'<div class="sub">{" · ".join(esc(x) for x in bits if x)}</div>', unsafe_allow_html=True)
+
+
+def progress(col, r):
+    pct = r["pct"]
+    if pct is None:
+        col.markdown("—")
+        return
+    col.markdown(f'<div class="bar"><b style="width:{max(0, min(pct, 1)) * 100:.0f}%"></b><i></i></div>'
+                 f'<div class="sub">{pct:.1%} · {money(r["received"])}</div>', unsafe_allow_html=True)
+
+
+def header(widths, names, right=()):
+    for i, (col, n) in enumerate(zip(st.columns(widths), names)):
+        col.markdown(f'<div class="hd {"num" if i in right else ""}">{n}</div>', unsafe_allow_html=True)
+
+
+def paged(rows, key, size=25):
+    if len(rows) <= size:
+        return rows
+    n = (len(rows) - 1) // size + 1
+    p = st.number_input(f"Page (of {n}, {len(rows)} jobs)", 1, n, 1, key=f"pg_{key}")
+    return rows[(p - 1) * size:p * size]
+
+
+def select_box(col, r, kind):
+    wkey = f"sel_{kind}_{r['job_no']}"
+    st.session_state[wkey] = f"{r['job_no']}|{kind}" in STAGED
+    col.checkbox(f"Select job {r['job_no']}", key=wkey, label_visibility="collapsed", on_change=toggle_stage, args=(r["job_no"], kind, wkey))
+
+
+def select_all(rows, kind):
+    a, b, _ = st.columns([1.1, 1.4, 7])
+    a.button("Select all", key=f"all_{kind}", on_click=lambda: [stage(r["job_no"], kind) for r in rows])
+    b.button("Clear selection", key=f"none_{kind}", on_click=lambda: [unstage(r["job_no"], kind) for r in rows])
+
+
+def pay_lists():
+    rows = by_saler([r for r in _all if not r["excluded"]])
+    if FILT is not None:
+        rows = [r for r in rows if r["job_no"] in FILT]
+    under = [r for r in rows if r["state"] == "WAITING"]
+    half = [r for r in rows if r["state"] in ("READY_50", "MISSED_50") or (r["state"] == "READY_FINAL" and r["prepaid_amount"] is None)]
+    fin = [r for r in rows if r["state"] == "READY_FINAL"]
+    for lst, kind in ((half, c.PREPAID), (fin, c.FINAL)):          # jobs added by hand
+        have = {r["job_no"] for r in lst}
+        lst += [r for r in _all if (r["job_no"], kind) in PINNED and r["job_no"] not in have and pay_list_block(r, kind) is None]
+    other = [r for r in rows if r["state"] in ("PREPAID", "FINAL_PAID", "NO_INVOICE")]
+    return under, [ready(r, c.PREPAID) for r in half], [ready(r, c.FINAL) for r in fin], other
+
+
+def pay_page():
+    under, half, fin, other = pay_lists()
+    adj = c.adjustments(conn, who, EXC)
+    names = {"half": f"50% payment ({len(half)})", "fin": f"Final ({len(fin)})", "under": f"Under 50% ({len(under)})",
+             "co": f"Change order updates ({len(adj)})", "other": f"Other ({len(other)})"}
+    tab = st.segmented_control("List", list(names), default="half", format_func=names.get, key="tab", label_visibility="collapsed") or "half"
+    if FILT is not None:
+        miss = sorted(FILT - set(BY_NO))
+        if miss:
+            with st.expander(f"{len(miss)} jobs of the invoice file are not in Jobsites"):
+                st.write(", ".join(miss))
+    if tab == "half":
+        if not half:
+            st.info("No jobs waiting for a 50% payment.")
+        else:
+            select_all(half, c.PREPAID)
+            w = [0.4, 3.4, 1.4, 2, 1.4]
+            header(w, ["", "Job", "Contract", "Received", "To pay"], right=(2, 4))
+            for r in paged(half, "half"):
+                with st.container(key=f"row_h_{r['job_no']}"):
+                    a, b, d, e, f = st.columns(w, vertical_alignment="center")
+                    select_box(a, r, c.PREPAID)
+                    job_cell(b, r, c.PREPAID, early_reason(r, c.PREPAID, final_min, tol) or (f"paid in cycle {money(PAID_IN.get(r['job_no']))}" if r["job_no"] in PAID_IN else ""))
+                    d.markdown(f'<div class="num">{money(r["contract"])}</div>', unsafe_allow_html=True)
+                    progress(e, r)
+                    f.markdown(f'<div class="num"><b>{money(AMOUNTS.get(r["job_no"] + "|" + c.PREPAID, r["suggested"]))}</b></div>', unsafe_allow_html=True)
+    elif tab == "fin":
+        if not fin:
+            st.info("No jobs waiting for a Final payment.")
+        else:
+            select_all(fin, c.FINAL)
+            w = [0.4, 2.8, 1.2, 1, 1, 1.2, .7, 1.1, 1.1, 1.1]
+            header(w, ["", "Job", "Final Payment", f"Sales Tax {c.TAX_RATE:.0%}", "Change Orders", "Net Contract", "Rate", "Total Commission",
+                       "Paid Portion", "To pay"], right=range(2, 10))
+            for r in paged(fin, "fin"):
+                k = r["calc"]
+                with st.container(key=f"row_f_{r['job_no']}"):
+                    cols = st.columns(w, vertical_alignment="center")
+                    select_box(cols[0], r, c.FINAL)
+                    job_cell(cols[1], r, c.FINAL)
+                    vals = [money(k["final_payment"]), money(k["tax"]), money(k["change_orders"]), money(k["net"]), f"{k['rate']:.0%}",
+                            money(k["total_commission"]), money(k["already_paid"]),
+                            f"<b>{money(AMOUNTS.get(r['job_no'] + '|' + c.FINAL, k['balance']))}</b>"]
+                    for col, v in zip(cols[2:], vals):
+                        col.markdown(f'<div class="num">{v}</div>', unsafe_allow_html=True)
+    elif tab == "under":
+        if not under:
+            st.info("No jobs under 50%.")
+        else:
+            st.caption("Jobs above 40% paid can be added early.")
+            under = sorted(under, key=lambda r: -(r["pct"] or 0))
+            w = [3.4, 1.3, 2, 1.4, 1.2, 1.2]
+            header(w, ["Job", "Contract", "Received", "Still needed for 50%", "", ""], right=(1, 3))
+            for r in paged(under, "under"):
+                with st.container(key=f"row_u_{r['job_no']}"):
+                    a, b, d, e, f, g = st.columns(w, vertical_alignment="center")
+                    job_cell(a, r, None)
+                    b.markdown(f'<div class="num">{money(r["contract"])}</div>', unsafe_allow_html=True)
+                    progress(d, r)
+                    e.markdown(f'<div class="num">{money(max(0.0, r["contract"] * 0.5 - (r["received"] or 0.0)))}</div>', unsafe_allow_html=True)
+                    for col, kind in ((f, c.PREPAID), (g, c.FINAL)):
+                        if pay_list_block(r, kind) is None:
+                            added = f"{r['job_no']}|{kind}" in STAGED
+                            col.button("Added" if added else f"Add to {KIND_NAME[kind]}", key=f"add_{kind}_{r['job_no']}", disabled=added,
+                                       on_click=add_job, args=(r["job_no"], kind), width="stretch")
+    elif tab == "co":
+        co_updates(adj)
+    else:
+        for r in paged(other, "other"):
+            with st.container(key=f"row_o_{r['job_no']}"):
+                a, b, d = st.columns([4, 2, 3], vertical_alignment="center")
+                job_cell(a, r, None)
+                progress(b, r)
+                d.markdown(c.WHERE_TEXT[r["state"]])
+    manual_edits_box()
+    if STAGED:
+        with st.container(key="paybar"):
+            a, b, d = st.columns([5, 2, 1.6], vertical_alignment="center")
+            n50 = sum(v["kind"] == c.PREPAID for v in STAGED.values())
+            a.markdown(f"{len(STAGED)} {'job' if len(STAGED) == 1 else 'jobs'} selected ({n50} at 50%, {len(STAGED) - n50} final)")
+            b.markdown(f'<div class="total">${sum(v["amount"] for v in STAGED.values()):,.2f}</div>', unsafe_allow_html=True)
+            if d.button("Review payments", key="open_review", width="stretch"):
+                review_dialog()
+
+
+def co_updates(adj):
+    if not adj:
+        st.info("No adjustments: no Final payment has change orders that changed after it was paid.")
+        return
+    st.dataframe(pd.DataFrame([{"Job": x["job_no"], "Sales": x["salesperson"], "Final Payment": x["calc"]["final_payment"], "Sales Tax": x["calc"]["tax"],
+                                "Previous deduct CO": x["prev_change_orders"], "Change Orders Net out": x["calc"]["change_orders"],
+                                "Net Contract": x["calc"]["net"], "Rate": x["calc"]["rate"], "Total Commission": x["calc"]["total_commission"],
+                                "Paid so far": x["calc"]["already_paid"], "Balance (+ pay more / − take back)": x["delta"]} for x in adj]),
+                 hide_index=True, width="stretch")
+    jn = st.selectbox("Job", [x["job_no"] for x in adj])
+    d0 = next(x for x in adj if x["job_no"] == jn)
+    co_table(jn, d0["salesperson"], "bd")
+    rec_cycle, paid_date = pay_target("adj")
+    amt = st.number_input("Adjustment amount (editable)", value=round(float(d0["delta"]), 2), step=1.0, format="%.2f")
+    if st.button("Record adjustment", type="primary"):
+        c.record_payout(conn, jn, c.ADJUST, amt, rec_cycle, "CO adjustment", {**d0["calc"], "suggested": d0["delta"]}, paid_date=paid_date)
+        st.session_state["flash"] = [f"{jn}: recorded {amt:,.2f}"]
+        st.rerun()
+
+
+# ---------- search
+def search_page():
+    res = c.search_jobs(conn, search_q, tol, final_min, EXC, match_all=bool(STATUS[status_f]))
+    if STATUS[status_f]:
+        res = [r for r in res if r["state"] == STATUS[status_f]]
+    a, b = st.columns([6, 1], vertical_alignment="center")
+    a.markdown(f"## {len(res)} jobs found")
+    b.button("Clear search", on_click=clear_search, key="clear_q")
+    st.caption("Search looks at every job and ignores the salesperson and pay cycle filters.")
+    by_cycle = {cy: c.invoice_paid_in_cycle(conn, cy) for cy in INV_CYCLES}
+    paid_txt = lambda name, p: f"{name} paid: {p['amount']:,.2f} in {label(p['cycle'])}" if p else ""
+    for s in res[:50]:
+        r = BY_NO.get(s["job_no"])
+        if not r:
+            continue
+        jn = r["job_no"]
+        with st.container(key=f"row_s_{jn}"):
+            x, y, z = st.columns([3, 4.5, 1.8], vertical_alignment="center")
+            job_cell(x, r, None)
+            det = c.change_order_detail(conn, jn, r["salesperson"])
+            info = [p for p in (paid_txt("50%", s["prepaid"]), paid_txt("Final", s["final"])) if p] or ["Nothing paid yet"]
+            info.append(f"{sum(d['deduct'] for d in det)} of {len(det)} change orders deducted" if det else "No change orders")
+            pct = "" if r["pct"] is None else f", {r['pct']:.1%} paid"
+            y.markdown(f"**{s['where']}{pct}**")
+            y.markdown(f'<div class="sub">{esc(". ".join(info))}</div>', unsafe_allow_html=True)
+            why = []
+            if r["state"] in ("READY_50", "MISSED_50", "READY_FINAL") and not r["excluded"]:
+                if _want and c.norm(r["salesperson"]) not in _want:
+                    why.append("Salesperson filter")
+                if FILT is not None and jn not in FILT:
+                    why.append(cycle_reason(jn, inv_cycle, by_cycle))
+            if why:
+                y.markdown(f'<div class="warn">Not in the Pay list: {esc("; ".join(why))}</div>', unsafe_allow_html=True)
+            can = [k for k in (c.PREPAID, c.FINAL) if not pay_list_block(r, k)]
+            if any(early_reason(r, k, final_min, tol) for k in can):
+                y.markdown('<div class="warn">Adding now pays early (the job is above 40%).</div>', unsafe_allow_html=True)
+            for k in can:
+                added = f"{jn}|{k}" in STAGED
+                z.button(f"Added to {KIND_NAME[k]}" if added else f"Add to {KIND_NAME[k]} list", key=f"s_{k}_{jn}", disabled=added,
+                         on_click=add_job, args=(jn, k), width="stretch")
+            if not can:
+                z.caption(pay_list_block(r, c.FINAL) or "No action")
+    if len(res) > 50:
+        st.caption(f"Showing the first 50 of {len(res)}; type something more specific.")
+    if STAGED and st.button(f"Review {len(STAGED)} payments", type="primary", key="s_review"):
+        review_dialog()
+
+
+# ---------- History
+KIND_TXT = {"PREPAID_50": "Prepaid 50%", "FINAL": "Final", "ADJUST": "CO adjustment"}
+
+
+def hist_frame(items, cols):
+    rows = []
+    for x in items:
+        f = c.flatten_detail(x)
+        rows.append({"Cycle": label(x["cycle"]), "Paid date": x.get("paid_date"), "Type": KIND_TXT[x["kind"]], "Job": x["job_no"],
+                     "Customer": x["job_name"], "Sales": x["salesperson"], "Original Contract": f["contract"], "Final Payment": f["final_payment"],
+                     "Sales Tax": f["tax"], "Change Orders": f["change_orders"], "Net Contract": f["net"], "Rate": f["rate"],
+                     "Total Commission": f["total_commission"], "Paid Portion": f["already_paid"], "Card/Loan fee": f["fee"], "Paid": x["amount"],
+                     "Suggested": f["suggested"], "Note": x["note"], "Job note": note_of(x["job_no"]), "Recorded at": x["created_at"]})
+    return pd.DataFrame(rows, columns=cols)
+
+
+def history_page():
+    a, b, d = st.columns([3, 2.4, 2.4], vertical_alignment="center")
+    a.markdown("## History")
+    cyc_opts = [None] + CYCLES
+    latest = c.latest_cycle(conn)
+    cyc = b.selectbox("Pay cycle", cyc_opts, index=cyc_opts.index(latest) if latest in cyc_opts else 0,
+                      format_func=lambda x: "All cycles" if x is None else label(x), key="h_cycle", label_visibility="collapsed")
+    wh = d.multiselect("Salesperson", sales, placeholder="All salespeople", key="who_hist", label_visibility="collapsed")
+    p = c.payouts_for(conn, cyc, wh)
+
+    pp = c.payouts_for(conn, cyc) if cyc else []
+    e1, e2, _ = st.columns([2.2, 1.4, 4])
+    if pp:
+        agg = {}
+        for x in pp:
+            r_ = agg.setdefault(x["salesperson"] or "(no salesperson)", {"PREPAID_50": 0.0, "FINAL": 0.0, "ADJUST": 0.0, "Jobs": set()})
+            r_[x["kind"]] += x["amount"]
+            r_["Jobs"].add(x["job_no"])
+        tdf = pd.DataFrame([{"Salesperson": k, "Jobs": len(v["Jobs"]), "Prepaid 50%": v["PREPAID_50"], "Final": v["FINAL"], "CO adjustment": v["ADJUST"],
+                             "Total to pay": v["PREPAID_50"] + v["FINAL"] + v["ADJUST"]} for k, v in sorted(agg.items())])
+        tdf.loc[len(tdf)] = ["All", len({x["job_no"] for x in pp}), tdf["Prepaid 50%"].sum(), tdf["Final"].sum(), tdf["CO adjustment"].sum(), tdf["Total to pay"].sum()]
+        from commission.exporter import build_cycle_workbook, build_totals_workbook
+        tname = f"Total_to_pay_{cyc}.xlsx"
+        tdata = build_totals_workbook(cyc, list(tdf.columns), tdf.round(2).values.tolist())
+
+        def save_totals(name=tname, data=tdata):
+            if not USE_API:
                 return
-            x = items[sel[0]]
-            kind = {"PREPAID_50": "Prepaid 50%", "FINAL": "Final", "ADJUST": "CO adjustment"}[x["kind"]]
-            st.warning(f"Selected: job {x['job_no']} · {kind} · {x['amount']:,.2f} · {label(x['cycle'])} · paid {x.get('paid_date') or '—'}")
-            why = st.text_input("Reason for reverting (optional)", key=f"why_{key}")
-            ok = st.checkbox("I want to cancel this transaction (a trace is kept, it can be recorded again)", key=f"ck_rv_{key}_{x['id']}")
-            if st.button("Revert this transaction", disabled=not ok, key=f"b_rv_{key}_{x['id']}"):
-                try:
-                    r = c.revert_payout(conn, x["id"], why)
-                    st.session_state["flash"] = [f"Reverted {r['kind']} of job {r['job_no']} ({r['amount']:,.2f}). The job is back in the waiting lists."]
-                except ValueError as e:
-                    st.session_state["flash"] = [str(e)]
-                st.session_state["hist_ver"] = st.session_state.get("hist_ver", 0) + 1     # clear the old row selection
+            if PREVIEW:
+                st.session_state["totals_msg"] = (True, f"Preview: {name} was downloaded only, nothing saved to Box.")
+                return
+            try:
+                st.session_state["totals_msg"] = (True, f"{name} {boxapi.save_export(boxapi.TOTALS_URL, name, data)} in the Box folder.")
+            except boxapi.BoxError as ex:
+                st.session_state["totals_msg"] = (False, f"{name} was NOT saved to Box: {ex}")
+
+        e1.download_button("Export to Excel and save to Box" if USE_API and not PREVIEW else "Export to Excel", data=tdata, file_name=tname,
+                           mime=XLSX, key=f"tot_exp_{cyc}", on_click=save_totals, type="primary", width="stretch")
+    with e2.popover("More exports", width="stretch"):
+        if pp:
+            st.download_button("Statement per salesperson", data=build_cycle_workbook(conn, cyc), file_name=f"Commission_Statement_{cyc}.xlsx", mime=XLSX, key=f"exp_{cyc}")
+        if USE_API:
+            st.link_button("Open the Box folder", boxapi.TOTALS_URL)
+        st.markdown("**Sales report**")
+        ys = sorted({x["final_date"][:4] for x in c.sales_report_rows(conn, final_min) if x["final_date"]}, reverse=True)
+        yr = st.selectbox("Year", ["All years"] + ys, key="sr_year")
+        if st.button("Prepare sales report", key="srb"):
+            from commission.exporter import build_sales_report
+            st.session_state["sr_bytes"] = (yr, build_sales_report(conn, None if yr == "All years" else int(yr), final_min))
+        sb = st.session_state.get("sr_bytes")
+        if sb and sb[0] == yr:
+            st.download_button("Download sales report", data=sb[1], file_name=f"Sales_Report_{date.today():%Y%m%d}.xlsx", mime=XLSX, key="sr_dl")
+    msg = st.session_state.pop("totals_msg", None)
+    if msg:
+        (st.success if msg[0] else st.error)(msg[1])
+
+    if pp:
+        st.markdown("**Total per salesperson**")
+        st.dataframe(tdf, hide_index=True, width="stretch",
+                     column_config={k: st.column_config.NumberColumn(format="%.2f") for k in ["Prepaid 50%", "Final", "CO adjustment", "Total to pay"]})
+    st.markdown(f"**Payments** ({len(p)}, total {sum(x['amount'] for x in p):,.2f})")
+    if not p:
+        st.caption("No payments recorded.")
+    ver = st.session_state.get("hist_ver", 0)
+    for x in paged(p, f"hist_{cyc}"):
+        with st.container(key=f"row_p_{x['id']}"):
+            a, b, d = st.columns([6, 1.5, 0.8], vertical_alignment="center")
+            a.markdown(f"<b>{esc(x['job_name'])}</b>, {KIND_TXT[x['kind']]}<div class='sub'>{esc(x['job_no'])} · {esc(x['salesperson'])} · {esc(label(x['cycle']))} · paid {esc(x.get('paid_date'))}"
+                       + (f" · {esc(x['note'])}" if x["note"] else "") + "</div>", unsafe_allow_html=True)
+            b.markdown(f'<div class="num">{money(x["amount"])}</div>', unsafe_allow_html=True)
+            with d.popover("", icon=":material/more_horiz:"):
+                cur = c.cycle_of(now)
+                tgt = st.selectbox("Move to cycle", CYCLES, index=CYCLES.index(cur) if cur in CYCLES else 0, format_func=label, key=f"mv_{x['id']}_{ver}")
+                if st.button("Move", key=f"mvb_{x['id']}_{ver}"):
+                    c.move_payouts(conn, [x["id"]], tgt)
+                    st.session_state["flash"] = [f"Moved job {x['job_no']} to {label(tgt)}."]
+                    st.session_state["hist_ver"] = ver + 1
+                    st.rerun()
+                st.divider()
+                why = st.text_input("Reason for reverting (optional)", key=f"why_{x['id']}_{ver}")
+                ok = st.checkbox("Cancel this transaction (a trace is kept)", key=f"ck_{x['id']}_{ver}")
+                if st.button("Revert", disabled=not ok, key=f"rv_{x['id']}_{ver}"):
+                    try:
+                        r = c.revert_payout(conn, x["id"], why)
+                        st.session_state["flash"] = [f"Reverted {r['kind']} of job {r['job_no']} ({r['amount']:,.2f})."]
+                    except ValueError as ex:
+                        st.session_state["flash"] = [str(ex)]
+                    st.session_state["hist_ver"] = ver + 1
+                    st.rerun()
+    if len(p) > 1:
+        with st.expander("Move several payments at once"):
+            tbl = pd.DataFrame([{"Move": False, "Cycle": label(x["cycle"]), "Type": KIND_TXT[x["kind"]], "Job": x["job_no"], "Customer": x["job_name"],
+                                 "Sales": x["salesperson"], "Paid": x["amount"]} for x in p])
+            ed = st.data_editor(tbl, hide_index=True, width="stretch", key=f"mv_tbl_{cyc}_{len(p)}_{ver}", disabled=[k for k in tbl.columns if k != "Move"])
+            ids = [x["id"] for x, m in zip(p, ed["Move"]) if m]
+            cur = c.cycle_of(now)
+            tgt = st.selectbox("Move the ticked payments to", CYCLES, index=CYCLES.index(cur) if cur in CYCLES else 0, format_func=label, key="mv_target")
+            if st.button(f"Move {len(ids)} payments", disabled=not ids, key="mv_btn"):
+                c.move_payouts(conn, ids, tgt)
+                st.session_state["flash"] = [f"Moved {len(ids)} payments to {label(tgt)}."]
+                st.session_state["hist_ver"] = ver + 1
+                st.rerun()
+    with st.expander("All columns (tax, change orders, net, rate...)"):
+        st.dataframe(hist_frame(p, ["Paid date", "Cycle", "Type", "Job", "Customer", "Sales", "Original Contract", "Final Payment", "Sales Tax",
+                                    "Change Orders", "Net Contract", "Rate", "Total Commission", "Paid Portion", "Card/Loan fee", "Paid",
+                                    "Suggested", "Note", "Job note", "Recorded at"]), hide_index=True, width="stretch")
+    rv = c.reverted_list(conn)
+    if rv:
+        with st.expander(f"Reverted transactions ({len(rv)})"):
+            st.dataframe(pd.DataFrame([{"Reverted at": x["reverted_at"], "Job": x["job_no"], "Customer": x["job_name"], "Type": x["kind"],
+                                        "Amount": x["amount"], "Cycle": label(x["cycle"]), "Reason": x["reason"]} for x in rv]), hide_index=True, width="stretch")
+
+
+# ---------- Jobs
+def jobs_page():
+    st.markdown("## Jobs")
+    jw = c.jobs_without_contract(conn)
+    if jw:
+        with st.expander(f"Jobs without a Contract Price ({len(jw)})"):
+            st.dataframe(pd.DataFrame(jw).rename(columns={"job_no": "Job", "job_name": "Job name", "salesperson": "Salesperson",
+                                                          "received": "Payments Received", "reason": "Reason"}), hide_index=True, width="stretch")
+    allj = by_saler(_all)
+    if not allj:
+        st.info("No data yet.")
+        return
+    df = pd.DataFrame(allj)[["job_no", "job_name", "salesperson", "pct", "state", "prepaid_amount", "prepaid_cycle", "final_amount", "final_cycle", "rate", "excluded"]]
+    ed = st.data_editor(df, hide_index=True, key="all", width="stretch", disabled=[x for x in df.columns if x != "rate"])
+    if st.button("Save rates"):
+        for _, r in ed.iterrows():
+            c.set_rate(conn, r["job_no"], float(r["rate"]))
+        st.session_state["flash"] = ["Rates saved"]
+        st.rerun()
+
+
+# ---------- Settings
+def import_section():
+    st.markdown("#### History (app)")
+    st.caption("Export saves the whole payment history (payments, reverted payments and the 'remove change orders' choices) into one file. "
+               "Copy that file to the other computer and import it there. Importing normally only ADDS what is missing (it never overwrites or deletes); "
+               "tick 'Replace the whole history' to delete the current history and use the file instead. A backup of the current history is made first either way. Importing the same file twice is safe.")
+    inc_set = st.checkbox("Also include settings (excluded jobs)", value=True, key="exp_set")
+    bundle = c.export_bundle(conn, {"excluded_jobs": S["excluded_jobs"]} if inc_set else {})
+    st.download_button(f"Export history ({len(bundle['payouts'])} payments)", data=json.dumps(bundle, ensure_ascii=False, indent=1),
+                       file_name=f"commission_history_{date.today():%Y%m%d}.json", mime="application/json", key="exp_btn")
+
+    st.divider()
+    st.markdown("#### Import a history file")
+    st.caption("Replace mode overwrites the whole history on this computer with the file; the history file in the Box folder is then overwritten too (automatic sync).")
+    hf2 = st.file_uploader("History file to import (.json)", type="json", key="imp_file")
+    if hf2:
+        try:
+            bun = json.loads(hf2.getvalue().decode("utf-8"))
+            pvw = c.preview_bundle(conn, bun)
+        except (ValueError, KeyError, UnicodeDecodeError) as e:
+            bun, pvw = None, None
+            st.error(f"Cannot read this file: {e}")
+        if pvw:
+            st.caption(f"File exported at {pvw['exported_at']}: {pvw['new']} new payments · {pvw['same']} already here · "
+                       f"{len(pvw['conflicts'])} conflicts (same job and type but a different amount; these are skipped) · "
+                       f"{pvw['co_ignore_new']} new 'remove change orders' choices · {pvw['reverted_total']} reverted payments in the file.")
+            if pvw["conflicts"]:
+                st.warning("Conflicts are NOT imported: " + ", ".join(f"{x['job_no']} ({x['kind']} {x['amount']:,.2f})" for x in pvw["conflicts"][:20]))
+            st.dataframe(pd.DataFrame(pvw["rows"]), hide_index=True, width="stretch",
+                         column_config={"Amount": st.column_config.NumberColumn(format="%.2f")})
+            n_old = conn.execute("SELECT COUNT(*) FROM hist.payouts").fetchone()[0]
+            rep = st.checkbox(f"Replace the whole history on this computer with this file (deletes the {n_old} payments here first; a backup is made)",
+                              value=True, key="imp_replace")
+            rep_ok = (not rep) or st.checkbox("Yes, delete the current history and use this file instead", key="imp_replace2")
+            if st.button("Replace history with this file" if rep else "Import into this computer", type="primary", key="imp_btn", disabled=not rep_ok):
+                if rep:                                                  # replace = the file becomes the WHOLE history, change-order choices included
+                    conn.execute("DELETE FROM hist.co_ignore"); conn.execute("DELETE FROM hist.co_skip")
+                res = c.import_bundle(conn, bun, replace=rep)
+                msgs = [(f"Deleted {res['removed']} old payments. " if rep else "") +
+                        f"Imported {res['added']} payments, skipped {res['skipped']}, added {res['reverted_added']} reverted payments. Backup: {res['backup']}"]
+                new_exc = sorted(set(S["excluded_jobs"]) | set((bun.get("settings") or {}).get("excluded_jobs", [])))
+                if new_exc != sorted(S["excluded_jobs"]):
+                    persist(excluded_jobs=new_exc)
+                    msgs.append(f"Excluded jobs merged ({len(new_exc)} total).")
+                st.session_state["flash"] = msgs
+                st.rerun()
+    st.divider()
+    with st.expander("Import earlier payments from an Excel file (columns Paid 50% / Paid 100%)"):
+        st.caption("Column A = job no. 'Paid 100%' = Paid Portion → recorded as the Prepaid 50% already paid. "
+                   "A job in the file means Final was also paid: the Final amount is NOT taken from the file; the app calculates it as usual "
+                   "(Balance = Total Commission − Paid Portion, from Jobsites and ChangeOrders). "
+                   "Column 'Paid 50%' is only used to infer the rate (2× Paid Portion = 10%, 4× = 5%). "
+                   "Jobs not yet in Jobsites: Prepaid is recorded first; Final is recorded after you upload Jobsites and import the same file again. "
+                   "Payments already in the history are always skipped, never overwritten.")
+        hf = st.file_uploader("Paid file (xlsx)", type="xlsx", key="f_hist")
+        hcyc = st.selectbox("Which cycle should these payments go to?", CYCLES, index=None, placeholder="Pick a cycle…",
+                            format_func=label, key="c_hist")
+        hdate = st.date_input("Actual paid date (optional)", value=None, key="d_hist")
+        if hf:
+            try:
+                items = c.read_paid_history(save_upload(hf))
+            except ValueError as e:
+                items = []
+                st.error(str(e))
+            if items:
+                pv = c.preview_import(conn, items)
+                prev = pd.DataFrame([{"Job": x["job_no"], "Name in file": x["label"],
+                                      "Prepaid (Paid Portion)": x["paid_portion"], "Inferred rate": x["rate"],
+                                      "Final (auto)": x["final"], "In Jobsites": x["in_jobsites"],
+                                      "Has Prepaid": x["has_prepaid"], "Has Final": x["has_final"]} for x in pv])
+                st.dataframe(prev, hide_index=True, width="stretch")
+                st.caption(f"{len(pv)} jobs · total Prepaid {prev['Prepaid (Paid Portion)'].sum():,.2f} · "
+                           f"total auto Final {prev['Final (auto)'].sum():,.2f} · "
+                           f"{int(prev['Final (auto)'].isna().sum())} jobs without a Final yet (missing Jobsites) · "
+                           f"{int((prev['Inferred rate'].fillna(0.1).round(3) != 0.1).sum())} jobs with a rate other than 10% · "
+                           f"{int(prev['Has Prepaid'].sum())} jobs already have Prepaid (skipped)")
+                if st.button("Write to history", disabled=not hcyc, key="b_hist"):
+                    res = c.import_paid_history(conn, items, hcyc, hf.name, hdate)
+                    st.session_state["flash"] = [f"Recorded {len(res['recorded'])} payments, skipped {len(res['skipped'])}, "
+                                                 f"{len(res['final_pending'])} jobs still without Final (missing Jobsites)."]
+                    st.rerun()
+        _n = c.imported_count(conn)
+        if _n:
+            st.divider()
+            st.caption(f"{_n} payments in the history were created by the Excel import.")
+            if st.checkbox("I want to delete the imported payments so I can import again (the app backs up first)", key="ck_undo") \
+                    and st.button("Delete imported payments", key="b_undo"):
+                res = c.remove_imported(conn)
+                st.session_state["flash"] = [f"Deleted {res['removed']} payments. Backup: {res['backup']}"]
                 st.rerun()
 
-        with st.expander(f"Move payments to another pay cycle ({len(p)} shown by the filters above)"):
-            if not p:
-                st.caption("Nothing to move with the current filters.")
+
+@st.dialog("Settings", width="large", on_dismiss="rerun")
+def settings_dialog():
+    for m_ in st.session_state.pop("dlg_msgs", []):
+        st.success(m_)
+    names = ["Box and data files", "Commission rules", "Excluded jobs", "Import and backup"] + ([] if boxapi.IN_BROWSER else ["Quit"])
+    tabs = st.tabs(names)
+    with tabs[0]:
+        _box_section()
+        errs = st.session_state.get("sync_err", _sync["errors"])
+        fs = c.folder_sources(S.get("box_data_dir", "")) if S.get("box_data_dir") else {}
+        for key, title in (("js", "Jobsites"), ("co", "ChangeOrders"), ("jf", "Invoice Payments")):
+            if errs.get(key):
+                st.error(errs[key])
             else:
-                st.caption("For payments recorded in the wrong cycle. Narrow the list with 'Filter by cycle' and the salesperson filter, tick the payments, "
-                           "choose the new cycle and move them. Amounts do not change; every move is kept as a trace.")
-                allsel = st.checkbox("Select all shown", key="mv_all")
-                tbl = pd.DataFrame([{"Move": allsel, "Cycle": label(x["cycle"]), "Type": {"PREPAID_50": "Prepaid 50%", "FINAL": "Final", "ADJUST": "CO adjustment"}[x["kind"]],
-                                     "Job": x["job_no"], "Customer": x["job_name"], "Sales": x["salesperson"], "Paid": x["amount"]} for x in p])
-                ed_mv = st.data_editor(tbl, hide_index=True, width="stretch", key=f"mv_tbl_{allsel}_{cyc}_{len(p)}",
-                                       disabled=[k for k in tbl.columns if k != "Move"],
-                                       column_config={"Paid": st.column_config.NumberColumn(format="%.2f")})
-                ids = [x["id"] for x, m in zip(p, ed_mv["Move"]) if m]
-                cur_c = c.cycle_of(now)
-                tgt = st.selectbox("Move the ticked payments to this cycle", CYCLES, index=CYCLES.index(cur_c) if cur_c in CYCLES else 0,
-                                   format_func=label, key="mv_target")
-                sure = st.checkbox(f"Yes, move {len(ids)} payments to {label(tgt)}", key=f"mv_ok_{len(ids)}_{tgt}", disabled=not ids)
-                if st.button(f"Move {len(ids)} payments", type="primary", disabled=not (ids and sure), key="mv_btn"):
-                    n_mv = c.move_payouts(conn, ids, tgt)
-                    st.session_state["flash"] = [f"Moved {n_mv} payments to {label(tgt)}."]
-                    st.rerun()
-        pre = [x for x in p if x["kind"] == c.PREPAID]
-        fin = [x for x in p if x["kind"] in (c.FINAL, c.ADJUST)]
-        st.subheader(f"1) Prepaid 50% ({len(pre)} jobs)")
-        st.metric("Total Prepaid paid", f"{sum(x['amount'] for x in pre):,.2f}")
-        ev_pre = st.dataframe(hist_frame(pre, ["Paid date", "Cycle", "Job", "Customer", "Sales", "Original Contract", "Rate", "Paid",
-                                               "Suggested", "Note", "Job note", "Recorded at"]), hide_index=True, width="stretch",
-                              on_select="rerun", selection_mode="single-row", key=f"hist_sel_pre_{st.session_state.get('hist_ver', 0)}")
-        revert_box(pre, ev_pre, "pre")
-        st.subheader(f"2) Final ({len(fin)} payments)")
-        st.metric("Total Final paid (incl. adjustments)", f"{sum(x['amount'] for x in fin):,.2f}")
-        ev_fin = st.dataframe(hist_frame(fin, ["Paid date", "Cycle", "Type", "Job", "Customer", "Sales", "Final Payment", "Sales Tax",
-                                               "Change Orders", "Net Contract", "Rate", "Total Commission", "Paid Portion",
-                                               "Card/Loan fee", "Paid", "Suggested", "Note", "Job note", "Recorded at"]),
-                              hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key=f"hist_sel_fin_{st.session_state.get('hist_ver', 0)}")
-        revert_box(fin, ev_fin, "fin")
-        _rv = c.reverted_list(conn)
-        if _rv:
-            with st.expander(f"Reverted transactions ({len(_rv)})"):
-                st.dataframe(pd.DataFrame([{"Reverted at": x["reverted_at"], "Job": x["job_no"], "Customer": x["job_name"],
-                                            "Type": x["kind"], "Amount": x["amount"], "Cycle": label(x["cycle"]),
-                                            "Paid date": x["paid_date"], "Reason": x["reason"], "Note": x["note"]} for x in _rv]),
-                             hide_index=True, width="stretch")
-        st.subheader("3) Total to pay per salesperson in a cycle")
-        _def = cyc or c.latest_cycle(conn) or c.cycle_of(now)
-        tc = st.selectbox("Cycle", CYCLES, index=CYCLES.index(_def) if _def in CYCLES else 0, format_func=label, key="tot_cycle")
-        _pp = c.payouts_for(conn, tc)
-        if not _pp:
-            st.caption(f"No payments recorded in {label(tc)}.")
-        else:
-            agg = {}
-            for x in _pp:
-                r_ = agg.setdefault(x["salesperson"] or "(no salesperson)", {"Prepaid 50%": 0.0, "Final": 0.0, "CO adjustment": 0.0, "Jobs": set()})
-                r_[{"PREPAID_50": "Prepaid 50%", "FINAL": "Final", "ADJUST": "CO adjustment"}[x["kind"]]] += x["amount"]
-                r_["Jobs"].add(x["job_no"])
-            tdf = pd.DataFrame([{"Salesperson": k, "Jobs": len(v["Jobs"]), "Prepaid 50%": v["Prepaid 50%"], "Final": v["Final"],
-                                 "CO adjustment": v["CO adjustment"], "Total to pay": v["Prepaid 50%"] + v["Final"] + v["CO adjustment"]}
-                                for k, v in sorted(agg.items())])
-            tdf.loc[len(tdf)] = ["All", len({x["job_no"] for x in _pp}), tdf["Prepaid 50%"].sum(), tdf["Final"].sum(),
-                                 tdf["CO adjustment"].sum(), tdf["Total to pay"].sum()]
-            st.dataframe(tdf, hide_index=True, width="stretch",
-                         column_config={k: st.column_config.NumberColumn(format="%.2f") for k in ["Prepaid 50%", "Final", "CO adjustment", "Total to pay"]})
-            from commission.exporter import build_totals_workbook
-            tname = f"Total_to_pay_{tc}.xlsx"
-            tdata = build_totals_workbook(tc, list(tdf.columns), tdf.round(2).values.tolist())
-
-            def _save_totals(name=tname, data=tdata):
-                if not USE_API:
-                    return
-                try:
-                    how = boxapi.save_export(boxapi.TOTALS_URL, name, data)
-                    st.session_state["totals_msg"] = (True, f"{name} {how} in the Box folder.")
-                except boxapi.BoxError as e:
-                    st.session_state["totals_msg"] = (False, f"{name} was NOT saved to Box: {e}")
-
-            x1, x2 = st.columns(2)
-            x1.download_button("Export to Excel and save to Box" if USE_API else "Export to Excel", data=tdata, file_name=tname,
-                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                               key=f"tot_exp_{tc}", on_click=_save_totals, width="stretch", type="primary")
-            if USE_API:
-                x2.link_button("Open the Box folder", boxapi.TOTALS_URL, width="stretch")
-            _msg = st.session_state.pop("totals_msg", None)
-            if _msg:
-                (st.success if _msg[0] else st.error)(_msg[1])
-            st.caption(f"Everything recorded in {label(tc)}: prepaid 50% + final + CO adjustments (adjustments can be negative).")
-        st.caption(f"Stored separately at: {Path(data_dir) / 'payout_history.db'} (readable copy: payout_history.csv; reverted transactions: payout_reverted.csv)")
-
-
-# ---------- Excluded jobs: multi-select, saved in settings
-if page == "Excluded jobs":
-    jobs = by_saler(_all)
-    opts = {r["job_no"]: f"{r['job_no']} · {r['job_name']} · {r['salesperson'] or '?'}" for r in jobs}
-    chosen = st.multiselect("Excluded jobs (hidden from every table, remembered next time)", list(opts), format_func=opts.get,
-                            default=[j for j in S["excluded_jobs"] if j in opts])
-    # keep excluded jobs that are currently hidden by the salesperson filter
-    persist(excluded_jobs=sorted((EXC - set(opts)) | set(chosen)))
-    st.caption(f"{len(S['excluded_jobs'])} jobs excluded. The payment history is always shown.")
-
-if page == "All jobs":
-    _jw = c.jobs_without_contract(conn)
-    if _jw:
-        with st.expander(f"Jobs without a Contract Price ({len(_jw)})"):
-            st.dataframe(pd.DataFrame(_jw).rename(columns={"job_no": "Job", "job_name": "Job name", "salesperson": "Salesperson",
-                                                           "received": "Payments Received", "reason": "Reason"}),
-                         hide_index=True, width="stretch")
-    allj = by_saler(_all)
-    if allj:
-        df = pd.DataFrame(allj)[["job_no", "job_name", "salesperson", "pct", "state", "prepaid_amount",
-                                 "prepaid_cycle", "final_amount", "final_cycle", "rate", "excluded"]]
-        ed = st.data_editor(df, hide_index=True, key="all", width="stretch",
-                            disabled=[x for x in df.columns if x != "rate"])
-        if st.button("Save rates"):
-            for _, r in ed.iterrows():
-                c.set_rate(conn, r["job_no"], float(r["rate"]))
-            st.session_state["flash"] = ["Rates saved"]
+                st.caption(f"{title}: {Path(fs[key]).name if fs.get(key) else 'not found in the Box data folder'}")
+        if st.button("Reload the Box files now", key="rl_all"):
+            persist(sigs={})
             st.rerun()
-    else:
-        st.info("No data yet — upload Jobsites.xlsx.")
+        with st.expander("Advanced: data folder"):
+            st.caption("Where the payment history and settings are stored (history file: payout_history.db).")
+            nd = st.text_input("Data folder", value=data_dir, label_visibility="collapsed")
+            if st.button("Switch folder", disabled=nd.strip() == data_dir):
+                c.write_boot(data_dir=nd.strip())
+                st.rerun()
+    with tabs[1]:
+        r1, r2 = st.columns(2)
+        t_ = r1.number_input("Tolerance around 50% (±%)", 0.0, 20.0, float(S["tol"] * 100), 0.5)
+        f_ = r2.number_input("Final when reached ≥ (%)", 90.0, 100.0, float(S["final_min"] * 100), 0.5)
+        persist(tol=t_ / 100, final_min=f_ / 100)
+        co_ignore_box([r for r in _all if r["state"] in ("READY_FINAL", "PREPAID")], "set_coi")
+    with tabs[2]:
+        opts = {r["job_no"]: f"{r['job_no']} · {r['job_name']} · {r['salesperson'] or '?'}" for r in _all}
+        chosen = st.multiselect("Excluded jobs (hidden from every list)", list(opts), format_func=opts.get, default=[j for j in S["excluded_jobs"] if j in opts])
+        persist(excluded_jobs=sorted((EXC - set(opts)) | set(chosen)))
+    with tabs[3]:
+        import_section()
+    if not boxapi.IN_BROWSER:
+        with tabs[4]:
+            if st.button("Quit the program", key="btn_quit"):
+                quit_app()
+    if st.button("Done", type="primary", key="dlg_done"):
+        st.rerun()
+
+
+def quit_app():
+    import threading
+    st.success("The program has stopped. You can close this browser tab.")
+    st.session_state.clear()
+    threading.Timer(0.8, os._exit, args=(0,)).start()
+    st.stop()
+
+
+# ---------- which page
+if open_settings:
+    settings_dialog()
+if "_open_job" in st.session_state:
+    job_dialog(*st.session_state.pop("_open_job"))
+if searching:
+    search_page()
+elif page == "History":
+    history_page()
+elif page == "Jobs":
+    jobs_page()
+else:
+    pay_page()
 
 # ---------- end of every run: write any history change made in this run to the shared folder
 _hist_sync()
 if USE_API and boxapi.IN_BROWSER:                                   # web page: no background thread, so send the changes of this run to Box now
-    boxapi.push_now(CACHE, SETFILE)
+    boxapi.push_now(CACHE, SETFILE)                                 # (does nothing in the preview)
     if boxapi.BG.error:
         st.warning(f"Changes could not be sent to Box yet: {boxapi.BG.error}")

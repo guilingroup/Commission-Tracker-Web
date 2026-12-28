@@ -46,19 +46,19 @@
 
     const files = {
   "app.py": {
-    "url": "./app.py?v=1798064031"
+    "url": "./app.py?v=1798475840"
   },
   "commission/core.py": {
-    "url": "./commission/core.py?v=1798064031"
+    "url": "./commission/core.py?v=1798475840"
   },
   "commission/finaltable.py": {
-    "url": "./commission/finaltable.py?v=1798064031"
+    "url": "./commission/finaltable.py?v=1798475840"
   },
   "commission/exporter.py": {
-    "url": "./commission/exporter.py?v=1798064031"
+    "url": "./commission/exporter.py?v=1798475840"
   },
   "commission/boxapi.py": {
-    "url": "./commission/boxapi.py?v=1798064031"
+    "url": "./commission/boxapi.py?v=1798475840"
   }
 };
     // IndexedDB keeps the history / Box sign-in between visits. Private windows and some privacy settings block it: then run without it.
@@ -77,6 +77,7 @@
         entrypoint: "app.py",
         files,
         requirements: ["pandas", "openpyxl"],
+        streamlitConfig: { "theme.base": "light", "theme.primaryColor": "#1f3a5f", "theme.textColor": "#17202b", "client.toolbarMode": "minimal" },
         idbfsMountpoints: idbOk ? ["/home/pyodide/persist"] : [],      // history, settings cache and the Box sign-in survive closing the browser
         env: {
           CT_REDIRECT: location.origin + location.pathname,

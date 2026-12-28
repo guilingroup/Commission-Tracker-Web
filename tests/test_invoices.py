@@ -99,7 +99,7 @@ def test_sync_rereads_files_of_the_previous_build_once(conn, tmp_path):
     assert c.job_invoices(conn, JOB1) == []
 
 
-# ---- the screen: the Detail functions of app.py run on a synthetic database
+# ---- the screen: the invoice table of app.py (Job detail popup) run on a synthetic database
 SCREEN = '''
 import ast, os
 import pandas as pd, streamlit as st
@@ -108,15 +108,15 @@ from commission import core as c
 conn = c.connect(os.environ["CT_T_DIR"])
 label = c.cycle_label
 tree = ast.parse(Path(os.environ["CT_T_APP"]).read_text(encoding="utf-8"))
-names = ("co_table", "invoice_table", "show_job_detail")
+names = ("invoice_table",)
 exec(compile(ast.Module([n for n in tree.body if getattr(n, "name", "") in names], []), "app.py", "exec"))
-show_job_detail(os.environ["CT_T_JOB"], invoices=os.environ["CT_T_INV"] == "1")
+invoice_table(os.environ["CT_T_JOB"])
 '''
 
 
-def screen(monkeypatch, tmp_path, jn, invoices="1"):
+def screen(monkeypatch, tmp_path, jn):
     from streamlit.testing.v1 import AppTest
-    for k, v in {"DIR": tmp_path / "data", "APP": Path(__file__).parent.parent / "app.py", "JOB": jn, "INV": invoices}.items():
+    for k, v in {"DIR": tmp_path / "data", "APP": Path(__file__).parent.parent / "app.py", "JOB": jn}.items():
         monkeypatch.setenv(f"CT_T_{k}", str(v))
     at = AppTest.from_string(SCREEN).run(timeout=60)
     assert not at.exception
@@ -127,12 +127,9 @@ def test_detail_screen(conn, tmp_path, monkeypatch):
     seed_job(conn, JOB1), seed_job(conn, JOB3)
     c.ingest_job_filter(conn, xlsx(tmp_path / "Invoices.xlsx", HEAD, ROWS))
     at = screen(monkeypatch, tmp_path, JOB1)
-    heads = [m.value for m in at.markdown]
-    assert heads.index("**Change Orders**") < heads.index("**Invoices**") < heads.index("**Payment history**")
     df = at.dataframe[0].value
     assert list(df.columns) == ["Title", "Status", "Total Price", "Amount Paid", "Invoice Balance", "Date Paid", "CreatedBy", "CreatedDate"]
     assert list(df.iloc[0]) == ["Deposit", "Paid", "1,000.25", "1,000.25", "0.00", "2026-01-15", "User A", "2026-01-05"]
     assert list(df.iloc[-1]) == ["TOTAL", "", "1,650.75", "1,050.25", "600.50", "", "", ""]
     at = screen(monkeypatch, tmp_path, JOB3)
     assert "No invoices found for this job in the Invoices file." in [x.value for x in at.caption]
-    assert "**Invoices**" not in [m.value for m in screen(monkeypatch, tmp_path, JOB1, "0").markdown]   # other pages: unchanged
