@@ -1207,7 +1207,21 @@ def history_page():
             st.session_state["sr_bytes"] = (yr, build_sales_report(conn, None if yr == "All years" else int(yr), final_min))
         sb = st.session_state.get("sr_bytes")
         if sb and sb[0] == yr:
-            st.download_button("Download sales report", data=sb[1], file_name=f"Sales_Report_{date.today():%Y%m%d}.xlsx", mime=XLSX, key="sr_dl")
+            sname = f"Sales_Report_{'All_years' if yr == 'All years' else yr}.xlsx"
+
+            def save_sales(name=sname, data=sb[1]):        # same name every time, so Box adds a new version
+                if not USE_API:
+                    return
+                if PREVIEW:
+                    st.session_state["totals_msg"] = (True, f"Preview: {name} was downloaded only, nothing saved to Box.")
+                    return
+                try:
+                    st.session_state["totals_msg"] = (True, f"{name} {boxapi.save_export(boxapi.TOTALS_URL, name, data)} in the Box folder.")
+                except boxapi.BoxError as ex:
+                    st.session_state["totals_msg"] = (False, f"{name} was NOT saved to Box: {ex}")
+
+            st.download_button("Download and save to Box" if USE_API and not PREVIEW else "Download sales report", data=sb[1], file_name=sname,
+                               mime=XLSX, key="sr_dl", on_click=save_sales)
     msg = st.session_state.pop("totals_msg", None)
     if msg:
         (st.success if msg[0] else st.error)(msg[1])
